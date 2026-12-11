@@ -1,0 +1,44 @@
+[importlinter]
+root_packages =
+    api
+    contexts
+    shared
+
+[importlinter:contract:layers]
+name = Layering: api -> contexts -> shared
+type = layers
+layers =
+    api
+    contexts
+    shared
+
+[importlinter:contract:shared-isolation]
+name = Shared must not import api or contexts
+type = forbidden
+source_modules =
+    shared
+forbidden_modules =
+    api
+    contexts
+
+[importlinter:contract:contexts-decoupled]
+name = Business contexts stay independent
+type = independence
+modules =
+    contexts.sales_assistant
+    contexts.teaching_assistant
+    contexts.self_practice
+    contexts.exam_paper_generation
+    contexts.exam_grading
+    contexts.learning_analytics
+    contexts.admin_console
+
+[importlinter:contract:common-isolation]
+name = Common must not import infrastructure or business
+type = forbidden
+source_modules =
+    shared.common
+forbidden_modules =
+    shared.infrastructure
+    contexts
+    api

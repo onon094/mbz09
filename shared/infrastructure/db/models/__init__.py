@@ -1,0 +1,29 @@
+"""组长维护的显式模型注册点；所有表共享唯一 Base.metadata。"""
+
+from shared.infrastructure.db.models.conversation import ConversationMessage
+from shared.infrastructure.db.models.identity import (
+    SysRole,
+    SysRolePermission,
+    SysUser,
+    SysUserRole,
+)
+from shared.infrastructure.db.models.practice import (
+    PracticeAnswer,
+    PracticeQuestion,
+    PracticeSession,
+)
+from shared.infrastructure.db.models.sales import CrmLead
+from shared.infrastructure.db.models.teaching import KnowledgeDocument
+
+__all__ = [
+    "SysUser",
+    "SysRole",
+    "SysUserRole",
+    "SysRolePermission",
+    "PracticeSession",
+    "PracticeQuestion",
+    "PracticeAnswer",
+    "CrmLead",
+    "KnowledgeDocument",
+    "ConversationMessage",
+]

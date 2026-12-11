@@ -1,0 +1,3 @@
+# 可选：本地 Lite 或远程 SDK；不成为普通模块启动的强制依赖
+pymilvus==3.0.4
+milvus-lite==3.2.2
