@@ -1,0 +1,24 @@
+# 运行时依赖（开发依赖见 pyproject.toml [project.optional-dependencies].dev）
+fastapi==0.115.5
+uvicorn[standard]==0.32.0
+pydantic==2.9.2
+pydantic-settings==2.6.1
+python-dotenv==1.0.1
+
+# 数据层
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+alembic==1.14.0
+redis==5.2.0
+
+# 外部调用
+httpx==0.27.2
+
+# Shared: async SQLite/MySQL, OpenAI SDK, security and tool validation
+aiosqlite==0.20.0
+asyncmy==0.2.9
+openai==1.54.4
+PyJWT==2.9.0
+argon2-cffi==23.1.0
+jsonschema==4.23.0
+tzdata==2024.2

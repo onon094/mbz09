@@ -1,0 +1,118 @@
+"""直接从用户 v0.5 数据字典读取列约束，防止 ORM 私自增减字段。"""
+
+import re
+from pathlib import Path
+
+from sqlalchemy import JSON, Boolean, Integer, Numeric, String, Text
+from sqlalchemy.dialects import mysql
+from sqlalchemy.schema import CreateIndex, CreateTable
+
+from shared.infrastructure.db import Base
+from shared.infrastructure.db.types import UTCDateTime
+
+
+def dictionary():
+    text = Path("docs/数据库设计_v0.5.md").read_text(encoding="utf-8")
+    result = {}
+    for name, body in re.findall(r"#### (\w+) —[^\n]*\n(.*?)(?=\n###|\n## |\Z)", text, re.S):
+        fields = {}
+        for field, kind, rules in re.findall(r"^\| (\w+) \| ([^|]+) \| ([^|]+) \|", body, re.M):
+            if field not in {"字段"}:
+                fields[field] = (kind.strip(), rules.strip())
+        result[name] = fields
+    return result
+
+
+def test_all_89_columns_match_dictionary():
+    expected = dictionary()
+    assert len(expected) == 10
+    assert set(Base.metadata.tables) == set(expected)
+    assert sum(len(t.columns) for t in Base.metadata.tables.values()) == 89
+    for name, fields in expected.items():
+        table = Base.metadata.tables[name]
+        assert set(table.columns.keys()) == set(fields), name
+        for field, (kind, rules) in fields.items():
+            column = table.c[field]
+            assert column.nullable == ("NULL" in rules.split()), (name, field)
+            assert column.primary_key == ("PK" in rules.split())
+            if "FK" in rules.split():
+                target = rules.split("FK ")[1].split()[0]
+                assert {f.column.table.name for f in column.foreign_keys} == {target}
+            else:
+                assert not column.foreign_keys
+            if kind in {"ID", "EXT"} or kind.startswith("VARCHAR"):
+                length = {"ID": 36, "EXT": 128}.get(kind)
+                if length is None:
+                    length = int(re.search(r"\d+", kind)[0])
+                assert isinstance(column.type, String) and column.type.length == length
+            elif kind == "DT":
+                assert isinstance(column.type, UTCDateTime)
+            elif kind == "BOOL":
+                assert isinstance(column.type, Boolean)
+            elif kind == "JSON":
+                assert isinstance(column.type, JSON) and column.type.none_as_null
+            elif kind == "TEXT":
+                assert isinstance(column.type, Text)
+            elif kind == "INT":
+                assert isinstance(column.type, Integer)
+            elif kind.startswith("DECIMAL"):
+                assert isinstance(column.type, Numeric)
+                assert (column.type.precision, column.type.scale) == (8, 2)
+            if rules not in {"PK", "NN"} and not any(
+                x in rules for x in ("NULL", "FK", "UQ", "PK")
+            ):
+                assert column.default is not None
+                if rules == "[]":
+                    assert column.default.arg(None) == []
+                    assert column.default.arg(None) is not column.default.arg(None)
+                elif rules.isdigit():
+                    assert column.default.arg == int(rules)
+                else:
+                    assert column.default.arg == rules
+
+
+def test_mysql_ddl_and_unique_indexes():
+    for table in Base.metadata.sorted_tables:
+        assert str(CreateTable(table).compile(dialect=mysql.dialect()))
+        for index in table.indexes:
+            assert str(CreateIndex(index).compile(dialect=mysql.dialect()))
+    expected_unique = {
+        "conversation_message": {("conversation_id", "sequence_no")},
+        "practice_question": {("practice_id", "sort_order")},
+        "practice_answer": {("practice_id", "question_id", "student_id")},
+        "sys_user": {("external_user_id",), ("username",)},
+        "sys_role": {("role_code",)},
+    }
+    from sqlalchemy import UniqueConstraint
+
+    for name, expected in expected_unique.items():
+        actual = {
+            tuple(c.name for c in u.columns)
+            for u in Base.metadata.tables[name].constraints
+            if isinstance(u, UniqueConstraint)
+        }
+        assert actual == expected
+    assert list(Base.metadata.tables["sys_user_role"].primary_key.columns.keys()) == [
+        "user_id",
+        "role_id",
+    ]
+    assert list(Base.metadata.tables["sys_role_permission"].primary_key.columns.keys()) == [
+        "role_id",
+        "permission_code",
+    ]
+
+
+def test_required_indexes_exactly_match_v05():
+    expected = {
+        "practice_session": {("student_id", "session_type", "started_at")},
+        "crm_lead": {("status", "created_at"), ("sales_user_id", "last_follow_up_at")},
+        "knowledge_document": {("course_id", "status"), ("course_id", "file_hash")},
+        "conversation_message": {
+            ("user_id", "source", "create_time"),
+            ("visitor_id", "source", "create_time"),
+        },
+    }
+    for name, table in Base.metadata.tables.items():
+        assert {tuple(c.name for c in index.columns) for index in table.indexes} == expected.get(
+            name, set()
+        )

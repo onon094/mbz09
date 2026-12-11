@@ -1,0 +1,185 @@
+"""统一真实 LLM 调用：只封装 SDK、配置、异常和连接生命周期。"""
+
+import asyncio
+import logging
+import math
+from threading import Lock
+
+from openai import APIError, APITimeoutError, AsyncOpenAI, OpenAI
+
+from shared.common.exception.errors import LLMError, LLMOutputError, LLMTimeoutError
+from shared.infrastructure.config.settings import Settings, get_settings
+
+logger = logging.getLogger(__name__)
+
+
+class LLMClient:
+    """通过 Settings 访问任意 OpenAI 兼容模型；SDK 仅在实际调用时创建。"""
+
+    def __init__(self, settings: Settings | None = None, *, client=None, sync_client=None):
+        self.settings = settings or get_settings()
+        self._client, self._sync_client = client, sync_client
+        self._owned_async, self._owned_sync = client is None, sync_client is None
+        self._lock = Lock()
+
+    def _check_config(self):
+        s = self.settings
+        missing = [
+            name
+            for name, value in (
+                ("LLM_API_KEY", s.llm_api_key.get_secret_value()),
+                ("LLM_BASE_URL", s.llm_base_url),
+                ("LLM_MODEL", s.llm_model),
+            )
+            if not value.strip()
+        ]
+        if missing:
+            raise LLMError("缺少模型配置：" + "、".join(missing))
+        if not s.llm_base_url.startswith(("https://", "http://")):
+            raise LLMError("LLM_BASE_URL 必须是 HTTP(S) 兼容接口地址")
+        return dict(
+            api_key=s.llm_api_key.get_secret_value(),
+            base_url=s.llm_base_url,
+            timeout=s.llm_timeout,
+            max_retries=s.llm_max_retries,
+        )
+
+    def _get_sync(self):
+        with self._lock:
+            if self._sync_client is None:
+                self._sync_client = OpenAI(**self._check_config())
+        return self._sync_client
+
+    def _get_async(self):
+        # 此处没有 await，同一应用事件循环内首次创建不会交错执行。
+        if self._client is None:
+            self._client = AsyncOpenAI(**self._check_config())
+        return self._client
+
+    def _payload(self, messages, temperature):
+        if not isinstance(messages, list) or not messages:
+            raise ValueError("messages 必须是非空消息列表")
+        temperature = self.settings.llm_temperature if temperature is None else temperature
+        if (
+            not isinstance(temperature, int | float)
+            or isinstance(temperature, bool)
+            or not math.isfinite(temperature)
+            or not 0 <= temperature <= 2
+        ):
+            raise ValueError("temperature 必须是 0 到 2 之间的有限数值")
+        normalized = []
+        for item in messages:
+            if (
+                not isinstance(item, dict)
+                or item.get("role") not in {"system", "user", "assistant"}
+                or not isinstance(item.get("content"), str)
+            ):
+                raise ValueError("消息必须包含 system/user/assistant 角色和字符串 content")
+            # 复制每轮消息，保留顺序，不修改调用方历史、不注入业务 Prompt。
+            normalized.append(
+                {k: item[k] for k in ("role", "content", "name") if item.get(k) is not None}
+            )
+        return dict(
+            model=self.settings.llm_model,
+            messages=normalized,
+            temperature=temperature,
+            max_tokens=self.settings.llm_max_tokens,
+        )
+
+    def _text(self, response) -> str:
+        try:
+            content = response.choices[0].message.content
+            if not isinstance(content, str):
+                raise ValueError("Missing content")
+            return content
+        except (IndexError, AttributeError, TypeError, ValueError) as exc:
+            logger.warning("llm_invalid_output", extra={"success": False})
+            raise LLMOutputError() from exc
+
+    def invoke(self, messages, temperature=None) -> str:
+        """同步入口，返回文本；SDK 负责超时与有限重试，不叠加手写重试。"""
+        payload = self._payload(messages, temperature)
+        try:
+            response = self._get_sync().chat.completions.create(**payload)
+        except APITimeoutError as exc:
+            raise LLMTimeoutError() from exc
+        except APIError as exc:
+            raise LLMError() from exc
+        return self._text(response)
+
+    async def ainvoke(self, messages, temperature=None) -> str:
+        """异步入口，使用 AsyncOpenAI；不执行同步网络请求。"""
+        payload = self._payload(messages, temperature)
+        try:
+            response = await self._get_async().chat.completions.create(**payload)
+        except APITimeoutError as exc:
+            raise LLMTimeoutError() from exc
+        except APIError as exc:
+            raise LLMError() from exc
+        return self._text(response)
+
+    async def astream(self, messages, temperature=None):
+        """基础文本增量；开始消费后不重试，提前结束时需关闭迭代器。"""
+        payload = self._payload(messages, temperature)
+        stream = None
+        try:
+            stream = await self._get_async().chat.completions.create(**payload, stream=True)
+            async for chunk in stream:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+        except APITimeoutError as exc:
+            raise LLMTimeoutError() from exc
+        except APIError as exc:
+            raise LLMError() from exc
+        finally:
+            if stream is not None:
+                await stream.close()
+
+    def close(self):
+        """同步脚本释放自建同步连接；注入的 SDK 由注入者关闭。"""
+        if self._sync_client is not None and self._owned_sync:
+            self._sync_client.close()
+            self._sync_client = None
+
+    async def aclose(self):
+        """应用退出时释放自建连接池，关闭同步池的操作放到线程。"""
+        if self._client is not None and self._owned_async:
+            await self._client.close()
+            self._client = None
+        await asyncio.to_thread(self.close)
+
+
+_client: LLMClient | None = None
+_client_lock = Lock()
+
+
+def get_llm_client() -> LLMClient:
+    global _client
+    with _client_lock:
+        if _client is None:
+            _client = LLMClient()
+    return _client
+
+
+def invoke_llm(messages, temperature=None) -> str:
+    return get_llm_client().invoke(messages, temperature)
+
+
+async def ainvoke_llm(messages, temperature=None) -> str:
+    return await get_llm_client().ainvoke(messages, temperature)
+
+
+async def close_llm_client():
+    global _client
+    if _client is not None:
+        await _client.aclose()
+    _client = None
+
+
+async def astream_llm(messages, temperature=None):
+    iterator = get_llm_client().astream(messages, temperature)
+    try:
+        async for chunk in iterator:
+            yield chunk
+    finally:
+        await iterator.aclose()

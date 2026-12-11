@@ -1,0 +1,67 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.log
+
+# ---- 环境变量（含密钥，禁止提交）----
+.env
+.env.local
+.env.*.local
+
+# ---- Node / 前端 ----
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# ---- IDE / OS ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- 其他 ----
+*.sqlite3
+uploads/
+tmp/
+
+# SQLite/Milvus 运行产物（保留 data 中可版本化的示例文件）
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3-*
+*.db/
+*.db.lock
+*.db.lock/
+*.db.wal/
+.import_linter_cache/
+
+# 其他本地密钥环境；只保留无密钥模板
+.env.*
+!.env.example
+# 模型权重与可选本地索引运行目录，不忽略整个 data/
+*.safetensors
+*.gguf
+*.ggml
+*.onnx
+*.pt
+*.pth
+/data/model_weights/
+/data/weights/
+/data/vector_indexes/
+/data/indexes/

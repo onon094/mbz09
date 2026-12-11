@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mabangzhi-ai-platform"
+version = "0.1.0"
+description = "马帮智 AI 平台：多上下文（DDD）架构的 AI 应用后端"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi==0.115.5",
+  "uvicorn[standard]==0.32.0",
+  "pydantic==2.9.2",
+  "pydantic-settings==2.6.1",
+  "python-dotenv==1.0.1",
+  "sqlalchemy[asyncio]==2.0.36",
+  "asyncpg==0.30.0",
+  "alembic==1.14.0",
+  "redis==5.2.0",
+  "httpx==0.27.2",
+  "aiosqlite==0.20.0",
+  "asyncmy==0.2.9",
+  "openai==1.54.4",
+  "PyJWT==2.9.0",
+  "argon2-cffi==23.1.0",
+  "jsonschema==4.23.0",
+  "tzdata==2024.2",
+]
+
+[project.optional-dependencies]
+vector = ["pymilvus==3.0.4", "milvus-lite==3.2.2"]
+dev = [
+  "pytest==8.3.3",
+  "pytest-asyncio==0.24.0",
+  "pytest-cov==6.0.0",
+  "fakeredis[lua]==2.26.1",
+  "ruff==0.7.4",
+  "mypy==1.13.0",
+  "import-linter==2.1",
+]
+
+[tool.setuptools.packages.find]
+include = ["api*", "shared*", "contexts*"]
+exclude = ["tests*", "frontend*", "migrations*", "scripts*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["migrations/versions", "frontend"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+  "integration: 需要数据库/Redis 的集成测试",
+  "e2e: 端到端测试，默认不随 CI 主流程执行",
+]
+addopts = "-q"
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = true
+exclude = ["migrations/", "frontend/"]
+
+[tool.coverage.run]
+source = ["api", "shared", "contexts"]
+omit = ["*/__init__.py", "migrations/*"]

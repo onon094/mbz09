@@ -1,0 +1,148 @@
+"""Single configuration source; legacy environment names remain accepted."""
+
+from functools import lru_cache
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+        populate_by_name=True,
+        hide_input_in_errors=True,  # 配置校验报错也不打印可能包含 Key 的原始输入。
+    )
+    app_name: str = "mabangzhi-ai-platform"
+    app_env: Literal["dev", "test", "staging", "prod", "production"] = "dev"
+    app_version: str = "0.1.0"
+    debug: bool = Field(False, validation_alias=AliasChoices("APP_DEBUG", "DEBUG"))
+    app_host: str = "127.0.0.1"
+    app_port: int = Field(8000, ge=1, le=65535)
+    api_prefix: str = "/api/v1"
+    app_timezone: str = "Asia/Shanghai"
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173"],
+        validation_alias=AliasChoices("CORS_ALLOWED_ORIGINS", "CORS_ORIGINS"),
+    )
+    database_url: str = Field("sqlite+aiosqlite:///./data/app.db", repr=False)
+    db_echo: bool = Field(False, validation_alias=AliasChoices("DATABASE_ECHO", "DB_ECHO"))
+    db_pool_size: int = Field(10, ge=1)
+    db_max_overflow: int = Field(20, ge=0)
+    db_pool_timeout: float = Field(30, gt=0)
+    db_pool_recycle: int = Field(1800, ge=1)
+    llm_base_url: str = ""
+    llm_api_key: SecretStr = SecretStr("")
+    llm_model: str = ""
+    llm_temperature: float = Field(0.7, ge=0, le=2)
+    llm_max_tokens: int = Field(2048, ge=1)
+    llm_timeout_seconds: float = Field(
+        60, gt=0, validation_alias=AliasChoices("LLM_TIMEOUT", "LLM_TIMEOUT_SECONDS")
+    )
+    llm_max_retries: int = Field(2, ge=0, le=5)
+    milvus_uri: str = Field("./data/vector.db", repr=False)
+    milvus_token: SecretStr = SecretStr("")
+    milvus_timeout: float = Field(10, gt=0)
+    # 课程真实路由及认证参数尚未提供；只配置通用连接，不编造业务端点。
+    course_api_base_url: str = ""
+    course_api_timeout: float = Field(10, gt=0)
+    redis_enabled: bool = False
+    redis_url: str = Field("redis://localhost:6379/0", repr=False)
+    redis_key_prefix: str = "mbz"
+    redis_connect_timeout: float = Field(2, gt=0)
+    redis_socket_timeout: float = Field(2, gt=0)
+    cache_backend: Literal["memory", "redis"] = "memory"
+    cache_default_ttl: int = Field(300, ge=1)
+    cache_max_entries: int = Field(10000, ge=1)
+    memory_backend: Literal["memory", "redis"] = "memory"
+    memory_max_messages: int = Field(50, ge=1)
+    memory_ttl: int = Field(1800, ge=1)
+    memory_max_sessions: int = Field(10000, ge=1)
+    jwt_secret_key: SecretStr = SecretStr("")
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
+    access_token_expire_minutes: int = Field(30, ge=1)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    log_format: Literal["text", "json"] = "text"
+    http_timeout: float = Field(10, gt=0)
+    http_max_retries: int = Field(2, ge=0, le=5)
+
+    @field_validator("app_env", mode="before")
+    @classmethod
+    def environment_alias(cls, value):
+        return {"development": "dev", "testing": "test"}.get(value, value)
+
+    @field_validator("database_url")
+    @classmethod
+    def database_driver(cls, value: str) -> str:
+        if value.startswith("sqlite://"):
+            return value.replace("sqlite://", "sqlite+aiosqlite://", 1)
+        if value.startswith("mysql://"):
+            return value.replace("mysql://", "mysql+asyncmy://", 1)
+        if not value.startswith(
+            ("sqlite+aiosqlite://", "mysql+asyncmy://", "postgresql+asyncpg://")
+        ):
+            raise ValueError(
+                "DATABASE_URL requires sqlite+aiosqlite, mysql+asyncmy or postgresql+asyncpg"
+            )
+        return value
+
+    @field_validator("app_timezone")
+    @classmethod
+    def valid_timezone(cls, value: str) -> str:
+        ZoneInfo(value)
+        return value
+
+    @field_validator("api_prefix")
+    @classmethod
+    def valid_prefix(cls, value: str) -> str:
+        if not value.startswith("/") or value.endswith("/"):
+            raise ValueError("API_PREFIX must start with / and have no trailing slash")
+        return value
+
+    @model_validator(mode="after")
+    def valid_backends(self):
+        if (
+            self.cache_backend == "redis" or self.memory_backend == "redis"
+        ) and not self.redis_enabled:
+            raise ValueError("Redis backend requires REDIS_ENABLED=true")
+        # 开发环境允许先启动基础接口，缺少模型配置在实际调用时明确报错。
+        if self.app_env in {"prod", "production"}:
+            key = self.jwt_secret_key.get_secret_value()
+            if (
+                len(key) < 32
+                or len(set(key)) < 12
+                or any(v in key.lower() for v in ("changeme", "password", "example"))
+            ):
+                raise ValueError(
+                    "Production requires a strong JWT_SECRET_KEY of at least 32 characters"
+                )
+            if self.debug or self.db_echo or "*" in self.cors_origins:
+                raise ValueError("Production must disable debug/SQL echo and wildcard CORS")
+            if "database_url" not in self.model_fields_set:
+                raise ValueError("Production requires explicit DATABASE_URL")
+        return self
+
+    @property
+    def app_debug(self) -> bool:
+        return self.debug
+
+    @property
+    def database_echo(self) -> bool:
+        return self.db_echo
+
+    @property
+    def llm_timeout(self) -> float:
+        return self.llm_timeout_seconds
+
+    @property
+    def cors_allowed_origins(self) -> list[str]:
+        return self.cors_origins
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
