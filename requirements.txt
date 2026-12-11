@@ -1,24 +1,96 @@
-# 运行时依赖（开发依赖见 pyproject.toml [project.optional-dependencies].dev）
-fastapi==0.115.5
-uvicorn[standard]==0.32.0
-pydantic==2.9.2
-pydantic-settings==2.6.1
-python-dotenv==1.0.1
 
-# 数据层
-sqlalchemy[asyncio]==2.0.36
-asyncpg==0.30.0
-alembic==1.14.0
-redis==5.2.0
+# ==================================================
+# 码帮智教育智能体平台
+# Python 推荐版本：3.11.x
+# 本地数据库：SQLite + Milvus Lite
+# ==================================================
 
-# 外部调用
-httpx==0.27.2
+# ------------------------------
+# Web 后端
+# ------------------------------
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+pydantic-settings
+python-dotenv
 
-# Shared: async SQLite/MySQL, OpenAI SDK, security and tool validation
-aiosqlite==0.20.0
-asyncmy==0.2.9
-openai==1.54.4
-PyJWT==2.9.0
-argon2-cffi==23.1.0
-jsonschema==4.23.0
-tzdata==2024.2
+# ------------------------------
+# 关系型数据库
+# ------------------------------
+SQLAlchemy>=2.0,<3.0
+alembic
+PyMySQL
+aiosqlite
+
+# ------------------------------
+# Redis 缓存
+# ------------------------------
+redis
+
+# ------------------------------
+# 大模型调用
+# ------------------------------
+openai
+tiktoken
+
+# ------------------------------
+# Agent 开发
+# ------------------------------
+langchain
+langchain-core
+langchain-community
+langchain-openai
+langgraph
+
+# ------------------------------
+# 向量数据库
+# ------------------------------
+pymilvus[milvus_lite]
+
+# ------------------------------
+# Embedding 与检索
+# ------------------------------
+sentence-transformers
+transformers
+torch
+numpy
+rank-bm25
+
+# ------------------------------
+# 文档解析及切片
+# ------------------------------
+PyMuPDF
+pypdf
+markdown
+langchain-text-splitters
+
+# ------------------------------
+# 外部 API 调用
+# ------------------------------
+httpx
+requests
+
+# ------------------------------
+# 用户认证及安全
+# ------------------------------
+PyJWT
+pwdlib[argon2]
+
+# ------------------------------
+# 数据处理与学情分析
+# ------------------------------
+pandas
+
+# ------------------------------
+# 测试工具
+# ------------------------------
+pytest
+pytest-asyncio
+pytest-cov
+
+# ------------------------------
+# 代码质量及架构检查
+# ------------------------------
+ruff
+import-linter

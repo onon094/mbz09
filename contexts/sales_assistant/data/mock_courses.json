@@ -1,0 +1,74 @@
+{
+  "level1": [
+    { "id": "ai", "name": "人工智能" },
+    { "id": "fe", "name": "前端开发" },
+    { "id": "be", "name": "后端开发" },
+    { "id": "db", "name": "数据库开发" }
+  ],
+  "level2": {
+    "ai": [
+      { "id": "ai_agent", "name": "Agent 开发" },
+      { "id": "ai_app", "name": "大模型应用开发" },
+      { "id": "ai_pm", "name": "AI 产品经理" }
+    ],
+    "fe": [
+      { "id": "fe_web", "name": "Web 前端工程师" }
+    ],
+    "be": [
+      { "id": "be_java", "name": "Java 后端工程师" }
+    ],
+    "db": [
+      { "id": "db_data", "name": "数据工程师" }
+    ]
+  },
+  "courses": {
+    "be_java": [
+      {
+        "name": "Java 后端工程师",
+        "intro": "面向零基础到大厂的 Java 全栈课程，覆盖 Java 基础、Spring、微服务与项目实战",
+        "duration": "约 6 个月",
+        "cover": "https://example.com/covers/java.png"
+      }
+    ],
+    "ai_agent": [
+      {
+        "name": "Agent 开发实战班",
+        "intro": "大模型应用与 Agent 开发，覆盖工具调用、多智能体协作、项目落地",
+        "duration": "约 5 个月",
+        "cover": "https://example.com/covers/agent.png"
+      }
+    ],
+    "ai_app": [
+      {
+        "name": "大模型应用开发班",
+        "intro": "基于大模型的应用开发，覆盖 RAG、向量检索、提示词工程与上线部署",
+        "duration": "约 5 个月",
+        "cover": "https://example.com/covers/llm-app.png"
+      }
+    ],
+    "ai_pm": [
+      {
+        "name": "AI 产品经理班",
+        "intro": "面向 AI 场景的产品设计与落地，覆盖需求分析、原型设计与项目推进",
+        "duration": "约 4 个月",
+        "cover": "https://example.com/covers/ai-pm.png"
+      }
+    ],
+    "fe_web": [
+      {
+        "name": "Web 前端工程师",
+        "intro": "HTML/CSS/JavaScript 到 Vue 框架，覆盖工程化与项目实战",
+        "duration": "约 5 个月",
+        "cover": "https://example.com/covers/web.png"
+      }
+    ],
+    "db_data": [
+      {
+        "name": "数据工程师",
+        "intro": "SQL、数据仓库与数据处理，覆盖 ETL 与数据平台实战",
+        "duration": "约 5 个月",
+        "cover": "https://example.com/covers/data.png"
+      }
+    ]
+  }
+}
