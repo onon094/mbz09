@@ -36,7 +36,7 @@ def effective_weight(session_type: str, total: int, config: ScoringConfig) -> De
 
 
 def weighted_accuracy(
-    stats: "list[ChapterSessionStat]", config: ScoringConfig
+    stats: list[ChapterSessionStat], config: ScoringConfig
 ) -> Accuracy:
     """把一个章节的各会话类型汇总成加权正确率。
 
@@ -56,10 +56,10 @@ def weighted_accuracy(
 
 
 def group_by_chapter(
-    stats: "list[ChapterSessionStat]",
-) -> "dict[str, list[ChapterSessionStat]]":
+    stats: list[ChapterSessionStat],
+) -> dict[str, list[ChapterSessionStat]]:
     """按章节分组，保持输入顺序稳定。"""
-    grouped: "defaultdict[str, list[ChapterSessionStat]]" = defaultdict(list)
+    grouped: defaultdict[str, list[ChapterSessionStat]] = defaultdict(list)
     for stat in stats:
         grouped[stat.chapter_id].append(stat)
     return dict(grouped)

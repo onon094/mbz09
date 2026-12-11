@@ -17,7 +17,7 @@ from ..model.trend import MasteryTrend, TrendPoint
 
 
 def aggregate_trend(
-    student_id: str, rows: "list[ChapterDailyRow]"
+    student_id: str, rows: list[ChapterDailyRow]
 ) -> MasteryTrend:
     """把逐日汇总行转成趋势序列。"""
     points: list[TrendPoint] = []

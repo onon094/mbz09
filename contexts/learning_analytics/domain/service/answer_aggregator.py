@@ -37,11 +37,11 @@ def has_chapter(answer: AnswerRow) -> bool:
 
 
 def bucket_by_local_date(
-    answers: "list[AnswerRow]", tz=BEIJING_OFFSET
-) -> "list[ChapterDailyRow]":
+    answers: list[AnswerRow], tz=BEIJING_OFFSET
+) -> list[ChapterDailyRow]:
     """按「章节 × 北京日期」汇总；无章节归属的作答被跳过（§8.4.3）。"""
-    buckets: "dict[tuple[str, date], list[int]]" = {}
-    titles: "dict[str, str | None]" = {}
+    buckets: dict[tuple[str, date], list[int]] = {}
+    titles: dict[str, str | None] = {}
     for answer in answers:
         if not has_chapter(answer):
             continue
@@ -67,10 +67,10 @@ def bucket_by_local_date(
     return rows
 
 
-def session_stats(answers: "list[AnswerRow]") -> "list[ChapterSessionStat]":
+def session_stats(answers: list[AnswerRow]) -> list[ChapterSessionStat]:
     """按「章节 × 会话类型」汇总，供加权使用。"""
-    buckets: "dict[tuple[str, str], list[int]]" = {}
-    titles: "dict[str, str | None]" = {}
+    buckets: dict[tuple[str, str], list[int]] = {}
+    titles: dict[str, str | None] = {}
     for answer in answers:
         if not has_chapter(answer):
             continue
@@ -93,10 +93,10 @@ def session_stats(answers: "list[AnswerRow]") -> "list[ChapterSessionStat]":
     ]
 
 
-def type_stats(answers: "list[AnswerRow]") -> "list[ChapterTypeStat]":
+def type_stats(answers: list[AnswerRow]) -> list[ChapterTypeStat]:
     """按「章节 × 题型」汇总，供归因证据使用。"""
-    buckets: "dict[tuple[str, str], list[int]]" = {}
-    titles: "dict[str, str | None]" = {}
+    buckets: dict[tuple[str, str], list[int]] = {}
+    titles: dict[str, str | None] = {}
     for answer in answers:
         if not has_chapter(answer):
             continue
@@ -119,9 +119,9 @@ def type_stats(answers: "list[AnswerRow]") -> "list[ChapterTypeStat]":
     ]
 
 
-def group_by_chapter_any(rows) -> "dict[str, list]":
+def group_by_chapter_any(rows) -> dict[str, list]:
     """通用按章节分组（保持插入顺序）。"""
-    grouped: "defaultdict[str, list]" = defaultdict(list)
+    grouped: defaultdict[str, list] = defaultdict(list)
     for row in rows:
         grouped[row.chapter_id].append(row)
     return dict(grouped)

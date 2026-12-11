@@ -1,6 +1,8 @@
-"""行动项：固定枚举，非法值必须被拒绝（LLM 不能瞎回答）。"""
+﻿"""行动项：固定枚举，非法值必须被拒绝（LLM 不能瞎回答）。"""
 
 from __future__ import annotations
+
+from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -39,5 +41,5 @@ def test_too_long_description_is_rejected() -> None:
 
 def test_action_is_immutable() -> None:
     action = Action(type="review", target="c1", description="重做错题")
-    with pytest.raises(Exception):
+    with pytest.raises(FrozenInstanceError):
         action.type = "practice"  # type: ignore[misc]

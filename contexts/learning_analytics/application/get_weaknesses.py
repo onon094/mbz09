@@ -19,7 +19,7 @@ from ..domain.port.repositories import AnalyticsQueryRepository
 from ..domain.service.answer_aggregator import session_stats, type_stats
 from ..domain.service.evidence_builder import build_evidence
 from ..domain.service.fallback_attribution import FallbackAttribution
-from ..domain.service.scoring import ScoringConfig, weighted_accuracy
+from ..domain.service.scoring import ScoringConfig
 from ..domain.service.weakness_detector import (
     ChapterAccuracy,
     compute_chapter_accuracy,
@@ -78,7 +78,7 @@ class GetWeaknesses:
             source=source,  # type: ignore[arg-type]
         )
 
-    async def _attribute(self, evidence) -> "tuple[AttributionResult, str]":
+    async def _attribute(self, evidence) -> tuple[AttributionResult, str]:
         """调 LLM；任何失败（超时、非法 JSON、非法行动类型）都降级。"""
         try:
             result = await self._attribution.explain(evidence)

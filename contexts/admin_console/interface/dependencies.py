@@ -50,7 +50,7 @@ async def get_lead_writer(
 async def get_granted_permissions(
     session: Annotated[AsyncSession, Depends(get_db)],
     identity: Annotated[object, Depends(get_current_user)],
-) -> "frozenset[str]":
+) -> frozenset[str]:
     user_id = getattr(identity, "user_id", None)
     if not user_id:
         return frozenset()

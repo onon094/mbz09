@@ -1,8 +1,9 @@
 """学情分析只读仓储（SQLAlchemy 2.0 async）。
 
-口径集中说明（全模块只在这里定义一次）：
-- 已判分：practice_answer.grading_status = 'graded'
-- 主观题：practice_question.question_type IN ('essay','scenario')
+口径集中说明（全模块只在这里定义一次，依据 docs/数据表调用说明_v0.5.md §7）：
+- 有效判分：grading_status = 'graded' **且** is_correct 非空
+  （「已判分且有正确性结果」；未判分或未判对错的数据不计为错误答案）
+- 主观题平均分：question_type IN ('essay','scenario') 且 score 非空
 - 章节归属：practice_question.chapter_id 非空（在领域层过滤）
 
 时间：answered_at 由 shared 的 UTCDateTime 存储（UTC）。
@@ -30,6 +31,14 @@ GRADED = "graded"
 SUBJECTIVE_TYPES = ("essay", "scenario")
 
 
+def valid_judgement():
+    """有效判分条件：已判分且有正确性结果（口径唯一来源）。"""
+    return (
+        PracticeAnswer.grading_status == GRADED,
+        PracticeAnswer.is_correct.is_not(None),
+    )
+
+
 def beijing_day_start_utc(day: date) -> datetime:
     """北京某日 00:00 对应的 UTC 时刻。
 
@@ -51,7 +60,7 @@ class SqlAnalyticsQueryRepository:
             func.coalesce(func.sum(cast(PracticeAnswer.is_correct, Integer)), 0),
         ).where(
             PracticeAnswer.student_id == student_id,
-            PracticeAnswer.grading_status == GRADED,
+            *valid_judgement(),
         )
         total, correct = (await self._session.execute(stmt)).one()
         return int(total or 0), int(correct or 0)
@@ -77,15 +86,19 @@ class SqlAnalyticsQueryRepository:
         return value if isinstance(value, Decimal) else Decimal(str(value))
 
     async def last_answer_at(self, student_id: str) -> datetime | None:
+        """最近作答时间。
+
+        「活跃」只看是否有作答动作，不要求已判分（需求 §8.4.2 原文为
+        「最近作答时间」，不是「最近判分时间」）。
+        """
         stmt = select(func.max(PracticeAnswer.answered_at)).where(
             PracticeAnswer.student_id == student_id,
-            PracticeAnswer.grading_status == GRADED,
         )
         return (await self._session.execute(stmt)).scalar()
 
     async def answers(
         self, student_id: str, since: date | None = None
-    ) -> "list[AnswerRow]":
+    ) -> list[AnswerRow]:
         stmt = (
             select(
                 PracticeQuestion.chapter_id,
@@ -105,7 +118,7 @@ class SqlAnalyticsQueryRepository:
             )
             .where(
                 PracticeAnswer.student_id == student_id,
-                PracticeAnswer.grading_status == GRADED,
+                *valid_judgement(),
             )
             .order_by(PracticeAnswer.answered_at)
         )

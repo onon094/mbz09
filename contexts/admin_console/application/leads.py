@@ -14,7 +14,6 @@ from ..domain.models import (
     FollowUpResult,
     LeadDetail,
     LeadRecord,
-    LeadSummary,
     PageResult,
 )
 from ..domain.ports import LeadReadRepository, LeadWritePort, UnitOfWork
@@ -63,7 +62,7 @@ class ListLeads:
     async def execute(
         self,
         *,
-        granted: "frozenset[str]",
+        granted: frozenset[str],
         status: str | None = None,
         keyword: str | None = None,
         page: int = 1,
@@ -86,7 +85,7 @@ class GetLead:
     def __init__(self, repository: LeadReadRepository) -> None:
         self._repository = repository
 
-    async def execute(self, *, granted: "frozenset[str]", lead_id: str) -> LeadDetail:
+    async def execute(self, *, granted: frozenset[str], lead_id: str) -> LeadDetail:
         ensure_permission(granted, PERM_LEAD_READ)
         record = await self._repository.get_lead(lead_id)
         if record is None:
@@ -115,7 +114,7 @@ class AddFollowUp:
     async def execute(
         self,
         *,
-        granted: "frozenset[str]",
+        granted: frozenset[str],
         lead_id: str,
         content: str,
         operator_id: str,

@@ -12,13 +12,12 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from shared.infrastructure.db.types import UTCDateTime
-
 from contexts.learning_analytics.domain.service.answer_aggregator import local_date
 from contexts.learning_analytics.infrastructure.repository import (
     SqlAnalyticsQueryRepository,
     beijing_day_start_utc,
 )
+from shared.infrastructure.db.types import UTCDateTime
 
 
 # ---------------------------------------------------------------- 1. 存储行为

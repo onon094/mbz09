@@ -19,21 +19,21 @@ from contexts.learning_analytics.domain.model.rows import AnswerRow
 
 
 class FakeRepository:
-    def __init__(self, answers: "list[AnswerRow]") -> None:
+    def __init__(self, answers: list[AnswerRow]) -> None:
         self._answers = answers
 
-    async def overall_stat(self, student_id: str) -> "tuple[int, int]":
+    async def overall_stat(self, student_id: str) -> tuple[int, int]:
         graded = [a for a in self._answers if a.is_correct is not None]
         correct = [a for a in graded if a.is_correct]
         return len(graded), len(correct)
 
-    async def subjective_average(self, student_id: str) -> "Decimal | None":
+    async def subjective_average(self, student_id: str) -> Decimal | None:
         return Decimal("7.5") if self._answers else None
 
-    async def last_answer_at(self, student_id: str) -> "datetime | None":
+    async def last_answer_at(self, student_id: str) -> datetime | None:
         return max((a.answered_at for a in self._answers), default=None)
 
-    async def answers(self, student_id: str, since: "date | None" = None):
+    async def answers(self, student_id: str, since: date | None = None):
         if since is None:
             return list(self._answers)
         return [a for a in self._answers if a.answered_at.date() >= since]

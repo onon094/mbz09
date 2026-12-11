@@ -45,7 +45,7 @@ class Accuracy:
         return cls(raw.quantize(_PRECISION, rounding=ROUND_HALF_UP))
 
     @classmethod
-    def weighted(cls, parts: "list[WeightedPart]") -> Accuracy:
+    def weighted(cls, parts: list[WeightedPart]) -> Accuracy:
         """加权正确率：把权重打到分子分母上，而不是「先算比例再平均」。
 
         accuracy = Σ(correct × w) / Σ(total × w)

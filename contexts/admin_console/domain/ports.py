@@ -8,8 +8,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
-from typing import Protocol, Sequence
+from typing import Protocol
 
 from .models import FollowUpEntry, LeadRecord, LeadSummary
 
@@ -24,7 +25,7 @@ class LeadReadRepository(Protocol):
         keyword: str | None,
         page: int,
         page_size: int,
-    ) -> "tuple[Sequence[LeadSummary], int]": ...
+    ) -> tuple[Sequence[LeadSummary], int]: ...
 
     async def get_lead(self, lead_id: str) -> LeadRecord | None:
         """返回线索原始记录（含未解析的 follow_up_history）。"""

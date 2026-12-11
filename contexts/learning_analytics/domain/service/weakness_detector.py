@@ -29,8 +29,8 @@ class ChapterAccuracy:
 
 
 def compute_chapter_accuracy(
-    stats: "list[ChapterSessionStat]", config: ScoringConfig
-) -> "list[ChapterAccuracy]":
+    stats: list[ChapterSessionStat], config: ScoringConfig
+) -> list[ChapterAccuracy]:
     """把各会话类型的汇总，按章节合成加权正确率。"""
     result: list[ChapterAccuracy] = []
     for chapter_id, group in group_by_chapter(stats).items():
@@ -46,11 +46,11 @@ def compute_chapter_accuracy(
 
 
 def detect_weaknesses(
-    chapters: "list[ChapterAccuracy]",
+    chapters: list[ChapterAccuracy],
     *,
     threshold: Decimal = DEFAULT_THRESHOLD,
     limit: int = DEFAULT_LIMIT,
-) -> "list[ChapterAccuracy]":
+) -> list[ChapterAccuracy]:
     """筛出薄弱章节并排序截断。
 
     返回顺序即「最差在前」，同正确率时按 chapter_id 稳定排序。

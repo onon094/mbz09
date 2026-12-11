@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
+from contexts.learning_analytics.domain.model.accuracy import Accuracy
+from contexts.learning_analytics.domain.model.attribution import ChapterEvidence
 from contexts.learning_analytics.domain.service.fallback_attribution import (
     FallbackAttribution,
 )
-from contexts.learning_analytics.domain.model.accuracy import Accuracy
-from contexts.learning_analytics.domain.model.attribution import ChapterEvidence
 from contexts.learning_analytics.domain.service.profile_assembler import assemble_profile
 
 

@@ -21,7 +21,7 @@ ALL_PERMISSIONS: tuple[str, ...] = (
 )
 
 
-def ensure_permission(granted: "frozenset[str]", required: str) -> None:
+def ensure_permission(granted: frozenset[str], required: str) -> None:
     """缺少权限码即拒绝（403）。"""
     if required not in granted:
         raise PermissionDeniedError(f"缺少权限：{required}")

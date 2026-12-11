@@ -8,8 +8,12 @@ from __future__ import annotations
 from shared.common.exception.errors import (
     AppError,
     ForbiddenError,
-    NotFoundError as NotFoundHttp,
     UpstreamError,
+)
+from shared.common.exception.errors import (
+    NotFoundError as NotFoundHttp,
+)
+from shared.common.exception.errors import (
     ValidationError as ValidationHttp,
 )
 
@@ -27,7 +31,7 @@ def translate(exc: Exception) -> AppError:
         return ForbiddenError(str(exc))
     if isinstance(exc, NotFoundError):
         return NotFoundHttp(str(exc))
-    if isinstance(exc, (InvalidFollowUpError, InvalidLeadStatusError)):
+    if isinstance(exc, InvalidFollowUpError | InvalidLeadStatusError):
         return ValidationHttp(str(exc))
     if isinstance(exc, LeadWriteUnavailableError):
         return UpstreamError(str(exc))

@@ -28,20 +28,20 @@ SESSION_TYPE_LABELS = {
 
 def build_evidence(
     chapter: ChapterAccuracy,
-    type_stats: "list[ChapterTypeStat]",
-    session_stats: "list[ChapterSessionStat]",
+    type_stats: list[ChapterTypeStat],
+    session_stats: list[ChapterSessionStat],
 ) -> ChapterEvidence:
     """为单个章节组装证据。
 
     只统计该章节自己的数据；没有数据的题型/会话类型不会出现在证据里。
     """
-    by_type: "dict[str, Accuracy]" = {}
+    by_type: dict[str, Accuracy] = {}
     for stat in type_stats:
         if stat.chapter_id != chapter.chapter_id:
             continue
         by_type[stat.question_type] = Accuracy.of(stat.correct, stat.total)
 
-    by_session: "dict[str, Accuracy]" = {}
+    by_session: dict[str, Accuracy] = {}
     for stat in session_stats:
         if stat.chapter_id != chapter.chapter_id:
             continue

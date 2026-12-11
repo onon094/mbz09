@@ -1,7 +1,4 @@
-"""领域对象 → DTO。
-
-Decimal 在这里转成 float（JSON 友好），不做业务判断。
-"""
+"""领域对象 → DTO（字段 snake_case；时间 Z 由 DTO 的序列化器处理）。"""
 
 from __future__ import annotations
 

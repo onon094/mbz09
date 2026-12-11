@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from .error import InvalidFollowUpError, InvalidLeadStatusError
-from .models import LeadStatus, FollowUpEntry
+from .models import FollowUpEntry, LeadStatus
 
 MAX_CONTENT_LEN = 500
 

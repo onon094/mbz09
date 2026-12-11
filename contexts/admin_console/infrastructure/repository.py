@@ -33,7 +33,7 @@ class SqlLeadReadRepository:
         keyword: str | None,
         page: int,
         page_size: int,
-    ) -> "tuple[list[LeadSummary], int]":
+    ) -> tuple[list[LeadSummary], int]:
         conditions = []
         if status:
             conditions.append(CrmLead.status == status)
@@ -111,7 +111,7 @@ class SqlPermissionRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def permissions_of(self, user_id: str) -> "frozenset[str]":
+    async def permissions_of(self, user_id: str) -> frozenset[str]:
         stmt = (
             select(SysRolePermission.permission_code)
             .join(SysUserRole, SysUserRole.role_id == SysRolePermission.role_id)
