@@ -104,6 +104,8 @@ async def env(tmp_path, monkeypatch, practice_settings):
         )
 
     fake_llm = FakeLLM()
+    # 测试不依赖本机质量门禁开关；需要质量评审的用例会显式注入 QualityGate。
+    monkeypatch.delenv("EXAM_QUALITY_REVIEW_MODE", raising=False)
     monkeypatch.setattr(generation_adapter_module, "ainvoke_llm", fake_llm)
     monkeypatch.setattr(grading_adapter_module, "ainvoke_llm", fake_llm)
     service = PracticeService(

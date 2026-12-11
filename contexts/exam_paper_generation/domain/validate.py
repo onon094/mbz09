@@ -3,6 +3,9 @@
 本文件属于 exam_paper_generation 的 domain 层，执行设计说明书 §8.5 的 L1 结构校验
 与 L2 可判定校验：选项数量、正确下标、题干非空、满分、要点数量。不合规题目
 返回 None 由适配器丢弃并记 warning，不静默污染结果。
+
+规范化结果额外保留内部素材下标，供 quality 门禁判断题目是否真的能溯源到素材；
+该字段不属于对编排者的契约，适配器返回前删除。
 """
 
 import json
@@ -18,6 +21,18 @@ KEY_POINT_MIN = 3
 KEY_POINT_MAX = 5
 # Markdown 代码围栏，解析模型输出前剥离。
 _FENCE_WRAPPER = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.IGNORECASE)
+# 解析开头常见的素材引用腔，如“素材指出，”“根据上述材料，”“文中提到：”。
+# 只匹配句首，避免误删正文中正常出现的“材料”等词。
+_META_EXPLANATION_PREFIX = re.compile(
+    r"^(?:"
+    r"(?:根据|从|结合|依据|按照)(?:上述|以上|提供的|所给|课程)?"
+    r"(?:素材|材料|资料|课程内容|视频内容|文中|原文)(?:中|里)?\s*[：:，,。；;\s、]+"
+    r"|(?:根据|从|结合|依据|按照)?(?:上述|以上|提供的|所给|课程)?"
+    r"(?:素材|材料|资料|课程内容|视频内容|文中|原文)(?:中|里)?\s*"
+    r"(?:指出|提到|显示|可知|说明|介绍|讲到|强调|认为|表明|写道|"
+    r"可以看出|能够看出|不难看出|来看出|来看)\s*[：:，,。；;\s、]*"
+    r")"
+)
 
 
 def parse_json_object(text: str) -> dict[str, Any] | None:
@@ -58,6 +73,22 @@ def _loads(text: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def clean_explanation(text: str | None) -> str | None:
+    """清理解析开头的素材引用腔，保留正文。
+
+    参数:
+        text: 模型返回的解析文本，可为 None。
+
+    返回:
+        str | None: 去掉“素材指出/根据材料/文中提到”等开头后的文本；
+        没有匹配或清理后为空时返回原文。
+    """
+    if not isinstance(text, str):
+        return text
+    cleaned = _META_EXPLANATION_PREFIX.sub("", text).strip()
+    return cleaned or text
+
+
 def normalize_question(
     raw: Any,
     expected_type: str,
@@ -74,10 +105,12 @@ def normalize_question(
 
     返回:
         dict[str, Any] | None: 规范化题目；结构或语义不合法返回 None。
+        合法题目额外带有 ``_source_index``/``_source_index_valid`` 内部字段，
+        供质量门禁取素材和判断溯源是否有效；适配器返回编排者前会删除它们。
 
     说明:
-        ``source_index`` 是模型输出的内部字段，生产者用它溯源后删除，
-        不进入对编排者的契约。
+        ``source_index`` 是模型输出的内部字段；越界或缺失时仍使用兜底下标，
+        但 ``_source_index_valid`` 为 False，由质量门禁决定是否丢弃。
     """
     if not isinstance(raw, dict) or raw.get("question_type") != expected_type:
         return None
@@ -87,9 +120,13 @@ def normalize_question(
     explanation = raw.get("explanation")
     if explanation is not None and not isinstance(explanation, str):
         return None
+    explanation = clean_explanation(explanation)
     if not items:
         return None
-    item = _source_item(raw.get("source_index"), items, fallback_index)
+    resolved_index, source_valid = _resolve_source_index(
+        raw.get("source_index"), items, fallback_index
+    )
+    item = items[resolved_index]
     return {
         "question_type": expected_type,
         "content": content,
@@ -98,6 +135,9 @@ def normalize_question(
         "video_id": item.get("video_id"),
         "chapter_id": item.get("chapter_id"),
         "full_score": QUESTION_FULL_SCORE,
+        # 内部字段：质量门禁用它取对应素材，返回编排者前由适配器删除。
+        "_source_index": resolved_index,
+        "_source_index_valid": source_valid,
     }
 
 
@@ -192,26 +232,27 @@ def _normalize_key_points(reference: dict[str, Any]) -> dict[str, Any] | None:
     return {"reference": reference_text.strip(), "key_points": cleaned}
 
 
-def _source_item(
+def _resolve_source_index(
     source_index: Any, items: list[dict[str, Any]], fallback_index: int
-) -> dict[str, Any]:
-    """按 source_index 选择素材；越界或缺失时使用兜底下标。
+) -> tuple[int, bool]:
+    """解析模型素材下标，并标记它是否真实有效。
 
     参数:
         source_index: 模型输出的素材编号。
         items: 素材列表。
-        fallback_index: 兜底下标。
+        fallback_index: 越界或缺失时使用的兜底下标。
 
     返回:
-        dict[str, Any]: 被选中的素材条目。
+        tuple[int, bool]: (实际使用的素材下标, 模型下标是否有效)。
+        无效时仍返回兜底下标，保证题目可落库；质量门禁再决定是否丢弃。
     """
     if (
         isinstance(source_index, int)
         and not isinstance(source_index, bool)
         and 0 <= source_index < len(items)
     ):
-        return items[source_index]
-    return items[fallback_index % len(items)]
+        return source_index, True
+    return fallback_index % len(items), False
 
 
 def normalize_questions(
@@ -219,6 +260,7 @@ def normalize_questions(
     expected_type: str,
     items: list[dict[str, Any]],
     start_index: int = 0,
+    limit: int | None = None,
 ) -> list[dict[str, Any]]:
     """批量校验模型输出并去重。
 
@@ -227,6 +269,7 @@ def normalize_questions(
         expected_type: 期望题型。
         items: 素材列表。
         start_index: 本批第一题的兜底素材下标。
+        limit: 最多保留多少道；None 表示不限制。
 
     返回:
         list[dict[str, Any]]: 合法题目列表；同题干重复的只保留第一道。
@@ -244,6 +287,8 @@ def normalize_questions(
             continue
         seen_stems.add(stem)
         normalized.append(question)
+        if limit is not None and len(normalized) >= limit:
+            break
     return normalized
 
 

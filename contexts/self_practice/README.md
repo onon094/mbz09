@@ -47,6 +47,11 @@ interface/       schemas、dependencies、router
 
 请求内联 `videos[].course_document` / `summary` 永远优先于配置的素材源。
 
+`http` 素材源按码帮智平台接口约定调用
+`POST {COURSE_API_BASE_URL}/eduvod/video/getFrontVideoList/{course_id}/1/100`，
+请求头为 `token: <COURSE_API_TOKEN>`（平台登录 Token）；`docs/模拟题库数据.json`
+即该接口的真实返回快照。前端本地联调时也可直接通过 Vite 代理调用平台接口。
+
 ## 组合根（待组长集成 C1）
 三个上下文零导入，`PracticeService` 必须由 `api` 装配：
 

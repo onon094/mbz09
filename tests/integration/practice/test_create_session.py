@@ -1,7 +1,11 @@
 """创建会话集成测试：鉴权、脱敏、题量、素材来源优先级与错误路径。"""
 
+import json
+import re
+
 from sqlalchemy import func, select
 
+from contexts.exam_paper_generation.infrastructure.quality import QualityGate
 from shared.infrastructure.db.models import PracticeQuestion, PracticeSession
 
 # 与 conftest 保持一致：测试学生与 mock 课程 ID。
@@ -96,15 +100,14 @@ async def test_create_requires_valid_local_user(env, practice_payload):
     assert invalid_response.status_code == 401
 
 
-async def test_practice_video_count_must_be_two_to_five(env, practice_payload):
-    for video_count in (1, 6):
-        response = await env.client.post(
-            "/api/v1/practice/sessions",
-            json=practice_payload(video_count=video_count),
-            headers=env.headers,
-        )
-        assert response.status_code == 422, response.text
-        assert response.json()["code"] == "VALIDATION_ERROR"
+async def test_practice_video_count_requires_at_least_one(env, practice_payload):
+    response = await env.client.post(
+        "/api/v1/practice/sessions",
+        json=practice_payload(video_count=0),
+        headers=env.headers,
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "VALIDATION_ERROR"
 
 
 async def test_missing_inline_content_falls_back_to_source(env, practice_payload):
@@ -119,13 +122,6 @@ async def test_missing_inline_content_falls_back_to_source(env, practice_payload
     )
     assert response.status_code == 201, response.text
     assert response.json()["question_count"] == 14
-
-    payload = practice_payload()
-    payload["videos"][0]["course_document"] = ""
-    response = await env.client.post(
-        "/api/v1/practice/sessions", json=payload, headers=env.headers
-    )
-    assert response.status_code == 422
 
 
 async def test_practice_tier_boundary_uses_content_chars(env):
@@ -206,3 +202,49 @@ async def test_unknown_course_or_video_returns_safe_error(env):
     )
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_quality_rejected_practice_does_not_persist_session(env, practice_payload):
+    async def reject_reviewer(messages, temperature=None):
+        """把所有题目都评为低质量，验证质量门禁与不落库。"""
+        user = messages[-1]["content"]
+        indexes = [
+            int(match)
+            for match in re.findall(r"题目 (\d+)（source_index=", user)
+        ]
+        return json.dumps(
+            {
+                "reviews": [
+                    {
+                        "index": index,
+                        "faithfulness": 1,
+                        "answerability": 1,
+                        "answer_correctness": 1,
+                        "clarity": 1,
+                        "distractor_quality": 1,
+                        "evidence": ["内联知识点内联知识点"],
+                        "reason": "质量不合格",
+                    }
+                    for index in indexes
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+    env.service.generation.quality_gate = QualityGate(
+        mode="enforce", reviewer=reject_reviewer
+    )
+    response = await env.client.post(
+        "/api/v1/practice/sessions", json=practice_payload(), headers=env.headers
+    )
+    assert response.status_code == 502, response.text
+    assert response.json()["code"] == "UPSTREAM_ERROR"
+    async with env.session_factory() as session:
+        session_count = await session.scalar(
+            select(func.count()).select_from(PracticeSession)
+        )
+        question_count = await session.scalar(
+            select(func.count()).select_from(PracticeQuestion)
+        )
+    assert session_count == 0
+    assert question_count == 0

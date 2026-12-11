@@ -78,9 +78,28 @@ def test_prepare_items_drops_empty_and_truncates_practice():
     assert "item_truncated: v1" in warnings
 
 
-def test_prepare_items_requires_two_valid_practice_items():
+def test_prepare_items_requires_one_valid_practice_item():
+    prepared, warnings = rules.prepare_items(
+        [item(content="a"), item("v2", content="", summary="")],
+        "practice",
+    )
+    assert [entry.video_id for entry in prepared] == ["v1"]
+    assert "item_skipped: v2" in warnings
+
     with pytest.raises(ValidationError):
-        rules.prepare_items([item(content="a"), item("v2", content="", summary="")], "practice")
+        rules.prepare_items(
+            [item("v1", content="", summary=""), item("v2", content="", summary="")],
+            "practice",
+        )
+
+
+def test_practice_item_count_allows_more_than_five_but_requires_one():
+    rules.validate_item_count("practice", 1)
+    rules.validate_item_count("practice", 6)
+    with pytest.raises(ValidationError):
+        rules.validate_item_count("practice", 0)
+    with pytest.raises(ValidationError):
+        rules.validate_item_count("practice", 101)
 
 
 def test_prepare_items_exam_uses_summary_and_falls_back_to_content():

@@ -2,8 +2,8 @@
 
 本文件属于 self_practice 的 infrastructure 层，实现 domain 的 CourseContentSource
 端口。三种来源由模块配置 ``COURSE_SOURCE`` 选择；请求内联由应用层优先处理，不经过
-本文件。真实接口的完整认证头尚未由外部确认（设计 C3），当前按 Bearer Token 发送
-``COURSE_API_TOKEN``，待接口文档到位后只改本文件。
+本文件。真实接口按码帮智平台约定在 header 中发送 ``token``（``COURSE_API_TOKEN``），
+路径为 ``/eduvod/video/getFrontVideoList/{course_id}/1/100``。
 
 安全：快照只含课程内容，不含学生数据；Token 只从环境读取，不落库、不写日志。
 """
@@ -18,10 +18,8 @@ from contexts.self_practice.infrastructure.settings import PracticeSettings
 
 logger = logging.getLogger(__name__)
 
-# 外部课程接口路径模板；完整地址与认证方式待组长确认（C3）。
+# 码帮智平台视频列表接口路径；认证头为 token（见 docs/接口清单.xlsx）。
 COURSE_VIDEO_LIST_PATH = "/eduvod/video/getFrontVideoList/{course_id}/1/100"
-# 真实接口超时由公共 HTTPClient 统一配置，这里只定义请求头格式。
-COURSE_AUTH_SCHEME = "Bearer"
 
 
 class MockCourseContentSource:
@@ -118,22 +116,22 @@ class HttpCourseContentSource:
         if not self.settings.course_api_token:
             raise CourseContentUnavailable("缺少课程接口凭证")
         path = COURSE_VIDEO_LIST_PATH.format(course_id=course_id)
-        headers = {
-            "Authorization": f"{COURSE_AUTH_SCHEME} {self.settings.course_api_token}",
-        }
+        headers = {"token": self.settings.course_api_token}
         try:
             payload = await self.client.post(path, headers=headers)
         except Exception as exc:  # 公共 HTTPClient 已把细节转成 ExternalServiceError
             raise CourseContentUnavailable("课程接口请求失败") from exc
         if not isinstance(payload, dict) or payload.get("success") is False:
             raise CourseContentUnavailable("课程接口返回失败")
-        items = payload.get("items")
+        # 平台部分接口直接返回分页对象，部分包在 data 中；两种都兼容。
+        body = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        items = body.get("items")
         if not isinstance(items, list) or not items:
             raise CourseContentUnavailable("课程接口没有返回视频列表")
         normalized = [
             _normalize_item(item)
             for item in items
-            if isinstance(item, dict) and _item_course_id(item, payload) in {"", course_id}
+            if isinstance(item, dict) and _item_course_id(item, body) in {"", course_id}
         ]
         if not normalized:
             raise CourseContentUnavailable("课程接口没有该课程的内容")

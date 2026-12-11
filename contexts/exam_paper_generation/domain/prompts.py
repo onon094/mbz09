@@ -24,7 +24,10 @@ _COMMON_RULES = (
     "1. 只输出 JSON 对象，不要输出 Markdown 代码围栏、前后解释或多余文字。\n"
     "2. 按语义纠正 OCR 错字与硬换行，不要照搬乱码；概念题忽略代码块内容。\n"
     f"3. 每道题的 full_score 固定为 {QUESTION_FULL_SCORE}，不要改写。\n"
-    "4. 题目必须依据素材，不得编造素材之外的课程事实。"
+    "4. 必须严格生成指定数量的题目，不能多也不能少；题目必须依据素材，"
+    "不得编造素材之外的课程事实；explanation 直接解释知识点，"
+    "不要出现“素材指出/根据素材/文中提到/材料显示”等引用来源的字样，"
+    "也不要写“第几条素材”或素材编号。"
 )
 
 
@@ -50,7 +53,13 @@ def build_source_context(items: list[dict[str, Any]], mode: str) -> str:
 
 
 def build_generation_messages(
-    question_type: str, count: int, context: str, mode: str
+    question_type: str,
+    count: int,
+    context: str,
+    mode: str,
+    *,
+    avoid_stems: list[str] | None = None,
+    focus: str | None = None,
 ) -> list[dict[str, str]]:
     """构造某一题型的生成提示词。
 
@@ -59,6 +68,8 @@ def build_generation_messages(
         count: 本批需要生成的题目数量，正整数。
         context: build_source_context 返回的带编号素材。
         mode: practice 或 chapter_exam。
+        avoid_stems: 最近已经出过的题干，禁止重复或只换说法。
+        focus: 本批建议的考查角度。
 
     返回:
         list[dict[str, str]]: 依次为 system 与 user 的消息列表。
@@ -79,16 +90,43 @@ def build_generation_messages(
         f"{_COMMON_RULES}\n"
         f"{instructions}"
     )
+
+    focus_line = f"【本批重点】{focus}\n" if focus else ""
+    avoid_block = _build_avoid_block(avoid_stems)
     user = (
         f"请基于以下素材生成 {count} 道{label}。\n"
         f"题目数量：{count}\n"
-        "source_index 取素材编号（从 0 开始），题目依据哪条素材就填哪个编号。\n\n"
+        "source_index 取素材编号（从 0 开始），题目依据哪条素材就填哪个编号。\n"
+        f"{focus_line}"
+        f"{avoid_block}\n"
         f"{context}\n\n"
         "只输出如下 JSON：\n"
         '{"questions":[{"question_type":"' + question_type + '","source_index":0,'
         '"content":{...},"reference_answer":{...},"explanation":"解析"}]}'
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def _build_avoid_block(avoid_stems: list[str] | None) -> str:
+    """把最近题干拼成“禁止复用”提示块。
+
+    参数:
+        avoid_stems: 最近出过的题干，最多取前 20 条。
+
+    返回:
+        str: 提示块；没有可避免的题干时返回空字符串。
+    """
+    if not avoid_stems:
+        return ""
+
+    lines = [
+        "【最近已经出过的题干，必须更换考点和提问角度，禁止复用或只换说法】"
+    ]
+    for index, stem in enumerate(avoid_stems[:20], start=1):
+        text = " ".join(str(stem).split())[:200]
+        if text:
+            lines.append(f"{index}. {text}")
+    return "\n".join(lines) + "\n" if len(lines) > 1 else ""
 
 
 def _type_instructions(question_type: str, count: int) -> str:
@@ -106,17 +144,18 @@ def _type_instructions(question_type: str, count: int) -> str:
             f"5. 共生成 {count} 道，每题 content 为 {{\"stem\":str,\"options\":[四个字符串]}}；\n"
             "6. options 固定 4 个，干扰项基于常见误区；\n"
             "7. reference_answer 为 {\"correct_options\":[0-3 的不重复下标]}，至少 1 个正确项；\n"
-            "8. explanation 用 1–3 句说明为何这些选项正确。"
+            "8. explanation 用 1–3 句逐项说明正确项为什么对、错误项为什么错；"
+            "直接陈述知识点，不要提素材。"
         )
     if question_type == "essay":
         return (
             f"5. 共生成 {count} 道，每题 content 为 {{\"stem\":str}}；\n"
             "6. reference_answer 为 {\"reference\":str,\"key_points\":[3–5 条评分要点]}；\n"
-            "7. explanation 简述答题思路，中文 2–4 句。"
+            "7. explanation 简述答题思路，中文 2–4 句；直接讲知识点，不要提素材。"
         )
     return (
         f"5. 共生成 {count} 道，每题 content 为 {{\"stem\":str,\"scenario\":str}}；\n"
         "6. scenario 必须包含角色、目标与约束；\n"
         "7. reference_answer 为 {\"reference\":str,\"key_points\":[3–5 条评分要点]}；\n"
-        "8. explanation 简述分析框架，中文 2–4 句。"
+        "8. explanation 简述分析框架，中文 2–4 句；直接讲知识点，不要提素材。"
     )

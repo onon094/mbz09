@@ -85,6 +85,11 @@ GENERATION_REQUEST_SCHEMA: dict[str, Any] = {
             "minItems": 1,
             "items": _CONTENT_ITEM_SCHEMA,
         },
+        "avoid_stems": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {"type": "string", "maxLength": 200},
+        },
     },
     "additionalProperties": False,
 }

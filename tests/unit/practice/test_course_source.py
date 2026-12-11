@@ -113,7 +113,17 @@ async def test_http_source_maps_fields_and_sends_token(tmp_path):
     assert len(items) == 1
     path, headers = client.calls[0]
     assert path == "/eduvod/video/getFrontVideoList/course-1/1/100"
-    assert headers == {"Authorization": "Bearer token"}
+    assert headers == {"token": "token"}
+
+
+async def test_http_source_supports_data_wrapper(tmp_path):
+    client = FakeHttpClient(
+        {"success": True, "data": {"courseId": "course-1", "items": RAW_ITEMS}}
+    )
+    source = HttpCourseContentSource(client, settings(tmp_path, course_source="http"))
+    items = await source.fetch("course-1")
+    assert len(items) == 1
+    assert items[0]["video_id"] == "v1"
 
 
 async def test_http_source_rejects_missing_token_and_failed_payload(tmp_path):

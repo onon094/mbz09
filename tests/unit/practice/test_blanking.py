@@ -49,6 +49,7 @@ def test_blanking_is_deterministic_and_traceable():
         assert answer in CODE_BLOCK
     assert "collections" not in answers  # import 行不挖空
     assert "defaultdict" not in answers
+    assert first["explanation"] == "空缺处应填入代码块中对应的标识符。"
     assert content["stem"].strip()
 
 

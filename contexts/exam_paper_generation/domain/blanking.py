@@ -96,7 +96,7 @@ def blank_code_block(code: str) -> dict | None:
     return {
         "content": {"stem": stem, "code": blanked, "blanks": len(answers)},
         "reference_answer": {"blanks": answers},
-        "explanation": "答案取自原始代码块中的标识符。",
+        "explanation": "空缺处应填入代码块中对应的标识符。",
     }
 
 

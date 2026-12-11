@@ -7,6 +7,30 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from contexts.self_practice.infrastructure.repository import PracticeRepository
 
+# 与 conftest 保持一致的主测试学生。
+STUDENT_ID = "00000000-0000-4000-8000-000000000001"
+
+
+async def test_recent_question_stems_are_available_for_regeneration(env, practice_payload):
+    await create_session(env, practice_payload())
+
+    async with env.session_factory() as session:
+        repository = PracticeRepository(session)
+        stems = await repository.list_recent_question_stems(
+            student_id=STUDENT_ID,
+            course_id="inline-course",
+            session_type="practice",
+        )
+        other_course_stems = await repository.list_recent_question_stems(
+            student_id=STUDENT_ID,
+            course_id="other-course",
+            session_type="practice",
+        )
+
+    assert len(stems) == 14
+    assert all(isinstance(stem, str) and stem for stem in stems)
+    assert other_course_stems == []
+
 
 async def test_history_lists_only_submitted_and_filters_type(env, practice_payload, exam_payload):
     practice = await create_session(env, practice_payload())

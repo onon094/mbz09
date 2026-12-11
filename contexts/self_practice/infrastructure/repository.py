@@ -212,6 +212,51 @@ class PracticeRepository:
         ).all()
         return [_question_from_row(row) for row in rows]
 
+    async def list_recent_question_stems(
+        self,
+        student_id: str,
+        course_id: str,
+        session_type: str,
+        limit: int = 20,
+    ) -> list[str]:
+        """取最近出过的题干，供重新出题时避免简单换说法重复。
+
+        参数:
+            student_id: 学生 ID。
+            course_id: 课程 ID。
+            session_type: practice 或 chapter_exam。
+            limit: 最多返回多少条，默认 20。
+
+        返回:
+            list[str]: 去空白、去空的题干，按最近会话优先、题目顺序排列。
+        """
+        rows = (
+            await self.session.execute(
+                select(PracticeQuestion.content)
+                .join(
+                    PracticeSession,
+                    PracticeQuestion.practice_id == PracticeSession.practice_id,
+                )
+                .where(
+                    PracticeSession.student_id == student_id,
+                    PracticeSession.course_id == course_id,
+                    PracticeSession.session_type == session_type,
+                )
+                .order_by(
+                    PracticeSession.started_at.desc(),
+                    PracticeQuestion.sort_order,
+                )
+                .limit(limit)
+            )
+        ).all()
+
+        stems: list[str] = []
+        for (content,) in rows:
+            stem = content.get("stem") if isinstance(content, dict) else None
+            if isinstance(stem, str) and stem.strip():
+                stems.append(stem.strip()[:200])
+        return stems
+
     async def list_answers(self, practice_id: str, student_id: str) -> list[StoredAnswer]:
         """取某学生在该练习下的全部作答。
 

@@ -17,6 +17,8 @@ class FakeLLM:
         self.grading_calls = 0
         self.grading_failure = False
         self.generation_failure = False
+        # 跨批次递增，保证同一试卷不同批次的题干不重复。
+        self._question_serial = 0
 
     async def __call__(self, messages, temperature=None) -> str:
         system = messages[0]["content"]
@@ -31,8 +33,15 @@ class FakeLLM:
             raise RuntimeError("generation down")
         question_type = generation_type(system)
         count = generation_count(user)
+        start = self._question_serial
+        self._question_serial += count
         return json.dumps(
-            {"questions": [fake_question(question_type, index) for index in range(count)]},
+            {
+                "questions": [
+                    fake_question(question_type, start + index)
+                    for index in range(count)
+                ]
+            },
             ensure_ascii=False,
         )
 
@@ -99,5 +108,5 @@ def fake_question(question_type: str, index: int) -> dict[str, Any]:
         "source_index": 0,
         "content": content,
         "reference_answer": reference,
-        "explanation": "解析文本",
+        "explanation": "解析文本：说明该知识点的关键依据。",
     }

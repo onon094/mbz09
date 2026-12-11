@@ -92,12 +92,14 @@ def build_settings(db_path: Path) -> Settings:
     )
 
 
-def create_dev_app(db_path: Path, *, quota_enabled: bool = True):
+def create_dev_app(db_path: Path, *, quota_enabled: bool = True, real_llm: bool = False):
     """创建带 practice 装配与 dev 辅助接口的本地 FastAPI 应用。
 
     参数:
         db_path: 演示 SQLite 文件路径。
         quota_enabled: 是否启用每日限额，默认 true。
+        real_llm: 是否使用真实 LLM。默认 false，测试和 CI 使用确定性 FakeLLM；
+                  本地演示真实题面时显式传 true 或命令行加 --real-llm。
 
     返回:
         FastAPI: 仅用于本地联调的应用实例。
@@ -109,7 +111,11 @@ def create_dev_app(db_path: Path, *, quota_enabled: bool = True):
     settings = build_settings(db_path)
     app = create_app(settings)
     fake_llm = FakeLLM()
-    app.state.dev_state = SimpleNamespace(fake_llm=fake_llm, quota_enabled=quota_enabled)
+    app.state.dev_state = SimpleNamespace(
+        fake_llm=fake_llm,
+        quota_enabled=quota_enabled,
+        real_llm=real_llm,
+    )
     base_lifespan = app.router.lifespan_context
 
     @asynccontextmanager
@@ -122,9 +128,11 @@ def create_dev_app(db_path: Path, *, quota_enabled: bool = True):
             async with application.state.session_factory() as session, transaction(session):
                 if await session.get(SysUser, DEMO_USER_ID) is None:
                     session.add(SysUser(user_id=DEMO_USER_ID, username="practice-demo"))
-            # 两个生产者适配器在调用时读取模块级 ainvoke_llm，运行期替换即可。
-            generation_adapter_module.ainvoke_llm = fake_llm
-            grading_adapter_module.ainvoke_llm = fake_llm
+            # 两个生产者适配器在调用时读取模块级 ainvoke_llm。
+            # 默认替换为确定性 FakeLLM；--real-llm 时保留共享真实模型入口。
+            if not real_llm:
+                generation_adapter_module.ainvoke_llm = fake_llm
+                grading_adapter_module.ainvoke_llm = fake_llm
             application.state.practice_service = build_practice_service(
                 generation=ExamPaperGeneratorAdapter(),
                 grading=ExamGradingAdapter(),
@@ -132,8 +140,9 @@ def create_dev_app(db_path: Path, *, quota_enabled: bool = True):
                 course_http=application.state.course_http,
             )
             print("\n[practice-dev] 后端就绪。")
-            print("[practice-dev] 前端启动：cd frontend && npm run dev")
-            print("[practice-dev] 在练习页点“获取演示 Token”即可开始。\n")
+            print("[practice-dev] 前端启动：cd api-front-dev && npm run dev")
+            print(f"[practice-dev] 出题模型：{'真实 LLM' if real_llm else 'FakeLLM（确定性测试数据）'}")
+            print("[practice-dev] 前端进入个人中心 → 开始练习/章节考试，自动申请练习 Token。\n")
             yield
 
     app.router.lifespan_context = dev_lifespan
@@ -208,6 +217,7 @@ def _register_dev_routes(app, fake_llm: FakeLLM) -> None:
         """返回本地演示状态，便于前端开发工具展示。"""
         return {
             "quota_enabled": app.state.dev_state.quota_enabled,
+            "real_llm": app.state.dev_state.real_llm,
             "generation_failure": fake_llm.generation_failure,
             "grading_failure": fake_llm.grading_failure,
             "generation_calls": fake_llm.generation_calls,
@@ -227,8 +237,17 @@ def main() -> None:
         action="store_true",
         help="关闭每日限额，方便连续测试（默认开启以验证 429）",
     )
+    parser.add_argument(
+        "--real-llm",
+        action="store_true",
+        help="使用 .env 中的真实 LLM 出题/判分；默认使用确定性 FakeLLM",
+    )
     args = parser.parse_args()
-    app = create_dev_app(args.db, quota_enabled=not args.quota_disabled)
+    app = create_dev_app(
+        args.db,
+        quota_enabled=not args.quota_disabled,
+        real_llm=args.real_llm,
+    )
     print(f"[practice-dev] 访问 http://{args.host}:{args.port}")
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 

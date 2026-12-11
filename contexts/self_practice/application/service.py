@@ -369,7 +369,7 @@ class PracticeService:
             无。
 
         异常:
-            ValidationError: 课程字段为空、练习条数不在 2–5、考试显式传了空数组等。
+            ValidationError: 课程字段为空、练习条数不在 1–100、考试显式传了空数组等。
         """
         if not command.course_id.strip():
             raise PublicValidationError("course_id 不能为空", details={"field": "course_id"})
@@ -417,8 +417,14 @@ class PracticeService:
             len(rules.context_text(item, command.session_type)) for item in prepared
         )
         counts = self._plan_counts(total_chars, command.session_type)
+        # 同一学生同一课程最近出过的题干，用于避免重新出题只换说法。
+        avoid_stems = await PracticeRepository(session).list_recent_question_stems(
+            student_id=student_id,
+            course_id=command.course_id,
+            session_type=command.session_type,
+        )
         valid, generation_warnings = await self._generate_questions(
-            prepared, command, counts
+            prepared, command, counts, avoid_stems
         )
         warnings.extend(generation_warnings)
         return await self._persist_created(
@@ -436,6 +442,7 @@ class PracticeService:
         prepared: list[ContentItem],
         command: CreateSessionCommand,
         counts: dict[str, int],
+        avoid_stems: list[str] | None = None,
     ) -> tuple[list[GeneratedQuestion], list[str]]:
         """调用出题端口并做契约/结构兜底校验。
 
@@ -443,6 +450,7 @@ class PracticeService:
             prepared: 已清洗截断的素材条目。
             command: 创建命令。
             counts: 题量计划。
+            avoid_stems: 最近出过的题干，提示模型不要简单改写重复。
 
         返回:
             tuple[list[GeneratedQuestion], list[str]]: 合法题目与生产者 warnings。
@@ -467,6 +475,7 @@ class PracticeService:
                     }
                     for item in prepared
                 ],
+                "avoid_stems": list(avoid_stems or []),
             }
         )
         self._validate_payload(payload, GENERATION_RESULT_SCHEMA, "出题结果不符合契约")
