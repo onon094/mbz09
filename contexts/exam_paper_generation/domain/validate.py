@@ -1,0 +1,259 @@
+"""出题结果解析、校验与规范化（纯函数）。
+
+本文件属于 exam_paper_generation 的 domain 层，执行设计说明书 §8.5 的 L1 结构校验
+与 L2 可判定校验：选项数量、正确下标、题干非空、满分、要点数量。不合规题目
+返回 None 由适配器丢弃并记 warning，不静默污染结果。
+"""
+
+import json
+import re
+from typing import Any
+
+from contexts.exam_paper_generation.domain.prompts import QUESTION_FULL_SCORE, TYPE_LABELS
+
+# 不定项固定 4 个选项。
+OPTION_COUNT = 4
+# 论述/场景参考要点数量。
+KEY_POINT_MIN = 3
+KEY_POINT_MAX = 5
+# Markdown 代码围栏，解析模型输出前剥离。
+_FENCE_WRAPPER = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.IGNORECASE)
+
+
+def parse_json_object(text: str) -> dict[str, Any] | None:
+    """从模型文本中解析 JSON 对象，容忍 Markdown 代码围栏。
+
+    参数:
+        text: 模型返回的原始文本。
+
+    返回:
+        dict[str, Any] | None: 解析成功返回 dict；失败返回 None。
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    candidate = _FENCE_WRAPPER.sub("", text).strip()
+    parsed = _loads(candidate)
+    if parsed is not None:
+        return parsed
+    start = candidate.find("{")
+    end = candidate.rfind("}")
+    if start >= 0 and end > start:
+        return _loads(candidate[start : end + 1])
+    return None
+
+
+def _loads(text: str) -> dict[str, Any] | None:
+    """尝试 json.loads 并确认根节点是对象。
+
+    参数:
+        text: 候选 JSON 文本。
+
+    返回:
+        dict[str, Any] | None: 成功时返回对象，否则 None。
+    """
+    try:
+        value = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def normalize_question(
+    raw: Any,
+    expected_type: str,
+    items: list[dict[str, Any]],
+    fallback_index: int = 0,
+) -> dict[str, Any] | None:
+    """校验单道模型输出并补齐来源字段。
+
+    参数:
+        raw: 模型返回的单题 dict。
+        expected_type: 本批期望题型。
+        items: 素材列表，用于按 source_index 取 video_id/chapter_id。
+        fallback_index: source_index 缺失时的兜底素材下标。
+
+    返回:
+        dict[str, Any] | None: 规范化题目；结构或语义不合法返回 None。
+
+    说明:
+        ``source_index`` 是模型输出的内部字段，生产者用它溯源后删除，
+        不进入对编排者的契约。
+    """
+    if not isinstance(raw, dict) or raw.get("question_type") != expected_type:
+        return None
+    content, reference_answer = _normalize_payload(expected_type, raw)
+    if content is None or reference_answer is None:
+        return None
+    explanation = raw.get("explanation")
+    if explanation is not None and not isinstance(explanation, str):
+        return None
+    if not items:
+        return None
+    item = _source_item(raw.get("source_index"), items, fallback_index)
+    return {
+        "question_type": expected_type,
+        "content": content,
+        "reference_answer": reference_answer,
+        "explanation": explanation,
+        "video_id": item.get("video_id"),
+        "chapter_id": item.get("chapter_id"),
+        "full_score": QUESTION_FULL_SCORE,
+    }
+
+
+def _normalize_payload(
+    question_type: str, raw: dict[str, Any]
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """按题型规范化 content 与 reference_answer。
+
+    参数:
+        question_type: 题型。
+        raw: 模型单题 dict。
+
+    返回:
+        tuple[dict | None, dict | None]: 两者都合法时返回结构；否则 (None, None)。
+    """
+    content = raw.get("content")
+    reference = raw.get("reference_answer")
+    if not isinstance(content, dict) or not isinstance(reference, dict):
+        return None, None
+    stem = content.get("stem")
+    if not isinstance(stem, str) or not stem.strip():
+        return None, None
+    if question_type == "indefinite":
+        return _normalize_indefinite(stem.strip(), content, reference)
+    if question_type == "essay":
+        normalized_reference = _normalize_key_points(reference)
+        if normalized_reference is None:
+            return None, None
+        return {"stem": stem.strip()}, normalized_reference
+    scenario = content.get("scenario")
+    if not isinstance(scenario, str) or not scenario.strip():
+        return None, None
+    normalized_reference = _normalize_key_points(reference)
+    if normalized_reference is None:
+        return None, None
+    return {"stem": stem.strip(), "scenario": scenario.strip()}, normalized_reference
+
+
+def _normalize_indefinite(
+    stem: str, content: dict[str, Any], reference: dict[str, Any]
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """校验不定项选项与正确下标。
+
+    参数:
+        stem: 已去空白的题干。
+        content: 模型 content。
+        reference: 模型 reference_answer。
+
+    返回:
+        tuple[dict | None, dict | None]: 合法结构或 (None, None)。
+    """
+    options = content.get("options")
+    if not isinstance(options, list) or len(options) != OPTION_COUNT:
+        return None, None
+    cleaned_options = [option.strip() for option in options if isinstance(option, str)]
+    if len(cleaned_options) != OPTION_COUNT or any(not option for option in cleaned_options):
+        return None, None
+    correct_options = reference.get("correct_options")
+    if not isinstance(correct_options, list) or not correct_options:
+        return None, None
+    if any(
+        isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < OPTION_COUNT
+        for index in correct_options
+    ):
+        return None, None
+    if len(correct_options) != len(set(correct_options)):
+        return None, None
+    return (
+        {"stem": stem, "options": cleaned_options},
+        {"correct_options": sorted(correct_options)},
+    )
+
+
+def _normalize_key_points(reference: dict[str, Any]) -> dict[str, Any] | None:
+    """校验论述/场景参考答案的 reference 与 key_points。
+
+    参数:
+        reference: 模型 reference_answer。
+
+    返回:
+        dict | None: {"reference": str, "key_points": list[str]} 或 None。
+    """
+    reference_text = reference.get("reference")
+    if not isinstance(reference_text, str) or not reference_text.strip():
+        return None
+    key_points = reference.get("key_points")
+    if not isinstance(key_points, list) or not KEY_POINT_MIN <= len(key_points) <= KEY_POINT_MAX:
+        return None
+    cleaned = [point.strip() for point in key_points if isinstance(point, str)]
+    if len(cleaned) != len(key_points) or any(not point for point in cleaned):
+        return None
+    return {"reference": reference_text.strip(), "key_points": cleaned}
+
+
+def _source_item(
+    source_index: Any, items: list[dict[str, Any]], fallback_index: int
+) -> dict[str, Any]:
+    """按 source_index 选择素材；越界或缺失时使用兜底下标。
+
+    参数:
+        source_index: 模型输出的素材编号。
+        items: 素材列表。
+        fallback_index: 兜底下标。
+
+    返回:
+        dict[str, Any]: 被选中的素材条目。
+    """
+    if (
+        isinstance(source_index, int)
+        and not isinstance(source_index, bool)
+        and 0 <= source_index < len(items)
+    ):
+        return items[source_index]
+    return items[fallback_index % len(items)]
+
+
+def normalize_questions(
+    raw_questions: Any,
+    expected_type: str,
+    items: list[dict[str, Any]],
+    start_index: int = 0,
+) -> list[dict[str, Any]]:
+    """批量校验模型输出并去重。
+
+    参数:
+        raw_questions: 模型 questions 数组。
+        expected_type: 期望题型。
+        items: 素材列表。
+        start_index: 本批第一题的兜底素材下标。
+
+    返回:
+        list[dict[str, Any]]: 合法题目列表；同题干重复的只保留第一道。
+    """
+    if not isinstance(raw_questions, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    seen_stems: set[str] = set()
+    for offset, raw in enumerate(raw_questions):
+        question = normalize_question(raw, expected_type, items, start_index + offset)
+        if question is None:
+            continue
+        stem = question["content"]["stem"]
+        if stem in seen_stems:
+            continue
+        seen_stems.add(stem)
+        normalized.append(question)
+    return normalized
+
+
+def type_label(question_type: str) -> str:
+    """返回题型中文名，未知题型原样返回。
+
+    参数:
+        question_type: 题型枚举。
+
+    返回:
+        str: 中文名或原值。
+    """
+    return TYPE_LABELS.get(question_type, question_type)

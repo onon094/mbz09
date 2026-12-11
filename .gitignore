@@ -23,6 +23,7 @@ htmlcov/
 
 # ---- Node / 前端 ----
 node_modules/
+frontend/
 frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
