@@ -127,6 +127,27 @@ def test_teaching_config_reads_dotenv_fallback_and_process_env_precedence(
     assert overridden.enforce_external_course_permission is True
 
 
+async def test_embedding_dependency_never_copies_chat_llm_credentials(monkeypatch):
+    from contexts.teaching_assistant.interface.dependencies import _get_embedding
+
+    for key in ("EMBEDDING_API_KEY", "EMBEDDING_BASE_URL", "EMBEDDING_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+
+    settings = Settings(
+        _env_file=None,
+        llm_api_key="chat-only-key",
+        llm_base_url="https://chat.example/v1",
+        llm_model="chat-model",
+    )
+    cfg = TeachingConfig.from_settings(settings)
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    adapter = _get_embedding(req, cfg)
+    assert adapter._api_key == ""
+    assert adapter._base_url == ""
+    with pytest.raises(UpstreamError):
+        await adapter.embed_query("hi")
+
+
 def test_pdf_converter_inserts_page_markers(tmp_path: Path):
     pdf_path = tmp_path / "sample.pdf"
     doc = pymupdf.open()

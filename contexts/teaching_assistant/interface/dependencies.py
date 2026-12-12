@@ -119,15 +119,13 @@ def _get_content_store(config: TeachingConfig) -> LocalMarkdownContentStore:
 
 
 def _get_embedding(
-    request: Request, config: TeachingConfig, settings
+    request: Request, config: TeachingConfig
 ) -> OpenAICompatibleEmbeddingAdapter:
     cached = getattr(request.app.state, "teaching_embedding", None)
     if cached is None:
-        api_key = config.embedding_api_key or settings.llm_api_key.get_secret_value()
-        base_url = config.embedding_base_url or settings.llm_base_url
         cached = OpenAICompatibleEmbeddingAdapter(
-            api_key=api_key,
-            base_url=base_url,
+            api_key=config.embedding_api_key,
+            base_url=config.embedding_base_url,
             model=config.embedding_model,
             dimensions=config.embedding_dim,
             timeout=config.embedding_timeout,
@@ -188,7 +186,7 @@ def get_ask_service(
             dev_allowed_courses=config.dev_allowed_courses,
         ),
         llm=SharedLLMAdapter(llm_client),
-        embedding=_get_embedding(request, config, settings),
+        embedding=_get_embedding(request, config),
         rerank=HttpRerankAdapter(
             api_key=config.rerank_api_key,
             base_url=config.rerank_base_url,
@@ -252,7 +250,6 @@ def get_document_service(
 
 def get_kb_service(
     request: Request,
-    settings=Depends(get_settings_dependency),  # noqa: B008
     config: TeachingConfig = Depends(get_teaching_config),  # noqa: B008
     vectorstore=Depends(get_vectorstore),  # noqa: B008
 ) -> KnowledgeBaseService:
@@ -261,7 +258,7 @@ def get_kb_service(
         cached = KnowledgeBaseService(
             document_repo=_get_doc_repo(request),
             document_content=_get_content_store(config),
-            embedding=_get_embedding(request, config, settings),
+            embedding=_get_embedding(request, config),
             vector_store=_get_vector_store(request, config, vectorstore),
             max_chunk_chars=config.max_chunk_chars,
             overlap_chars=config.overlap_chars,
