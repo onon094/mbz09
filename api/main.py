@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from api.handlers import register_exception_handlers
-from api.routes import health
+from api.routes import auth, health, practice_draft
 from api.routes.business import BUSINESS_ROUTERS
 from shared.infrastructure.cache.store import create_cache
 from shared.infrastructure.config.settings import Settings, get_settings
@@ -35,6 +35,8 @@ async def lifespan(app: FastAPI):
             s.database_url,
             s.redis_url,
             s.milvus_token.get_secret_value(),
+            s.embedding_api_key.get_secret_value(),
+            s.rerank_api_key.get_secret_value(),
         ),
     )
     async with AsyncExitStack() as stack:
@@ -62,6 +64,9 @@ async def lifespan(app: FastAPI):
             max_retries=s.http_max_retries,
         )
         stack.push_async_callback(app.state.course_http.aclose)
+        from api.assembly import assemble_business
+
+        assemble_business(app)
         # Per-module shared instances survive requests but remain isolated within this app.
         app.state.caches = {}
         app.state.memories = {}
@@ -97,14 +102,33 @@ def create_app(settings: Settings | None = None, *, module: str | None = None) -
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Request-Id"],
+        expose_headers=["X-Request-Id", "X-Visitor-Id"],
     )
     app.include_router(health.router, prefix=s.api_prefix)
+    app.include_router(auth.router, prefix=s.api_prefix)
+    app.state.module = module
     if module is not None and module not in BUSINESS_ROUTERS:
         raise ValueError("Unknown module")
     routers = BUSINESS_ROUTERS.values() if module is None else [BUSINESS_ROUTERS[module]]
     for router in routers:
         app.include_router(router, prefix=s.api_prefix)
+    if module in (None, "practice"):
+        # 模块未来自带草稿时优先保留业务实现，避免重复(method,path)。
+        existing = {
+            (route.path, method)
+            for route in app.routes
+            if hasattr(route, "methods")
+            for method in route.methods
+        }
+        for route in practice_draft.router.routes:
+            if not any((s.api_prefix + route.path, method) in existing for method in route.methods):
+                app.add_api_route(
+                    s.api_prefix + route.path,
+                    route.endpoint,
+                    methods=list(route.methods),
+                    operation_id=route.operation_id,
+                    tags=["practice"],
+                )
     register_exception_handlers(app)
     return app
 

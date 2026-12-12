@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = ""
     llm_temperature: float = Field(0.7, ge=0, le=2)
-    llm_max_tokens: int = Field(2048, ge=1)
+    llm_max_tokens: int = Field(8192, ge=1)
     llm_timeout_seconds: float = Field(
         60, gt=0, validation_alias=AliasChoices("LLM_TIMEOUT", "LLM_TIMEOUT_SECONDS")
     )
@@ -50,6 +50,18 @@ class Settings(BaseSettings):
     # 课程真实路由及认证参数尚未提供；只配置通用连接，不编造业务端点。
     course_api_base_url: str = ""
     course_api_timeout: float = Field(10, gt=0)
+    embedding_api_key: SecretStr = SecretStr("")
+    embedding_base_url: str = ""
+    embedding_model: str = ""
+    embedding_dim: int = Field(1024, ge=1)
+    embedding_timeout: float = Field(30, gt=0)
+    rerank_api_key: SecretStr = SecretStr("")
+    rerank_base_url: str = ""
+    rerank_model: str = ""
+    rerank_timeout: float = Field(15, gt=0)
+    anonymous_sales_enabled: bool = True
+    anonymous_rate_limit: int = Field(60, ge=1)
+    platform_api_base_url: str = ""
     redis_enabled: bool = False
     redis_url: str = Field("redis://localhost:6379/0", repr=False)
     redis_key_prefix: str = "mbz"
@@ -74,6 +86,22 @@ class Settings(BaseSettings):
     @classmethod
     def environment_alias(cls, value):
         return {"development": "dev", "testing": "test"}.get(value, value)
+
+    @field_validator("platform_api_base_url", "embedding_base_url", "rerank_base_url")
+    @classmethod
+    def service_url(cls, value):
+        from urllib.parse import urlsplit
+
+        if value:
+            parsed = urlsplit(value)
+            if (
+                parsed.scheme not in {"http", "https"}
+                or not parsed.netloc
+                or parsed.username
+                or parsed.password
+            ):
+                raise ValueError("服务地址必须是无内嵌凭证的HTTP(S) URL")
+        return value
 
     @field_validator("database_url")
     @classmethod
