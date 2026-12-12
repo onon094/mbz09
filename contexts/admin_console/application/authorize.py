@@ -7,17 +7,32 @@ from __future__ import annotations
 
 from ..domain.error import PermissionDeniedError
 
-#: 第一期用到的权限码；新增需同步 sys_role_permission 的种子数据
+#: 第一期权限码
 PERM_LEAD_READ = "admin:lead:read"
 PERM_LEAD_FOLLOW = "admin:lead:follow"
 PERM_CONVERSATION_READ = "admin:conversation:read"
 PERM_QUESTION_READ = "admin:question:read"
+
+#: 二期/三期只读权限码（docs/shared-agent-integration-v2.md §5 建议候选，
+#: 需组长批准授权矩阵后再 seed）
+PERM_DOCUMENT_READ = "admin:document:read"
+PERM_DOCUMENT_INDEX = "admin:document:index"
+PERM_PRACTICE_READ = "admin:practice:read"
+
+#: 用户与角色管理（ManageUsers）
+PERM_USER_READ = "admin:user:read"
+PERM_USER_WRITE = "admin:user:write"
 
 ALL_PERMISSIONS: tuple[str, ...] = (
     PERM_LEAD_READ,
     PERM_LEAD_FOLLOW,
     PERM_CONVERSATION_READ,
     PERM_QUESTION_READ,
+    PERM_DOCUMENT_READ,
+    PERM_DOCUMENT_INDEX,
+    PERM_PRACTICE_READ,
+    PERM_USER_READ,
+    PERM_USER_WRITE,
 )
 
 

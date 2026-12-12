@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from shared.common.exception.errors import (
     AppError,
+    ConflictError,
     ForbiddenError,
     UpstreamError,
 )
@@ -18,21 +19,33 @@ from shared.common.exception.errors import (
 )
 
 from ..domain.error import (
+    DocumentBusyError,
+    IndexingUnavailableError,
+    InvalidFilterError,
     InvalidFollowUpError,
     InvalidLeadStatusError,
     LeadWriteUnavailableError,
     NotFoundError,
     PermissionDeniedError,
+    TeachingKbUnavailableError,
+    UploadRejectedError,
 )
 
 
 def translate(exc: Exception) -> AppError:
+    """把领域异常翻译成 shared 的 HTTP 异常。"""
     if isinstance(exc, PermissionDeniedError):
         return ForbiddenError(str(exc))
     if isinstance(exc, NotFoundError):
         return NotFoundHttp(str(exc))
-    if isinstance(exc, InvalidFollowUpError | InvalidLeadStatusError):
+    if isinstance(exc, DocumentBusyError):
+        return ConflictError(str(exc))
+    if isinstance(
+        exc, InvalidFollowUpError | InvalidLeadStatusError | InvalidFilterError | UploadRejectedError
+    ):
         return ValidationHttp(str(exc))
-    if isinstance(exc, LeadWriteUnavailableError):
+    if isinstance(
+        exc, LeadWriteUnavailableError | IndexingUnavailableError | TeachingKbUnavailableError
+    ):
         return UpstreamError(str(exc))
     return AppError(str(exc))

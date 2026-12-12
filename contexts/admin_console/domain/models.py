@@ -107,6 +107,162 @@ class FollowUpResult:
 
 
 @dataclass(frozen=True)
+class ConversationSummary:
+    """会话列表项（按 conversation_id 归组）。"""
+
+    conversation_id: str
+    source: str
+    user_id: str | None
+    visitor_id: str | None
+    message_count: int
+    first_at: datetime
+    last_at: datetime
+
+
+@dataclass(frozen=True)
+class ConversationMessageView:
+    """单条会话消息。"""
+
+    message_id: str
+    role: str
+    message: str
+    course_id: str | None
+    source_refs: list | None
+    sequence_no: int
+    create_time: datetime
+
+
+@dataclass(frozen=True)
+class ConversationDetail:
+    conversation_id: str
+    source: str
+    messages: tuple[ConversationMessageView, ...]
+
+
+@dataclass(frozen=True)
+class QuestionSummary:
+    """题目列表项（只读）。"""
+
+    question_id: str
+    practice_id: str
+    video_id: str | None
+    chapter_id: str | None
+    question_type: str
+    status: str
+    full_score: float
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class DocumentSummary:
+    """课件文档列表项（FR-030 只读部分）。"""
+
+    document_id: str
+    course_id: str
+    title: str
+    file_type: str
+    version: int
+    status: str
+    chunk_count: int
+    indexed_at: datetime | None
+    error_message: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class PracticeSessionSummary:
+    """练习/考试会话摘要（FR-033 只读部分）。"""
+
+    practice_id: str
+    student_id: str
+    course_id: str
+    course_title: str
+    session_type: str
+    status: str
+    started_at: datetime
+    submitted_at: datetime | None
+    total_score: float | None
+    full_score: float
+    answered_count: int
+    correct_count: int
+
+
+@dataclass(frozen=True)
+class AnswerDetail:
+    """单题作答明细（FR-033 只读部分）。"""
+
+    question_id: str
+    question_type: str
+    chapter_id: str | None
+    full_score: float
+    is_correct: bool | None
+    score: float | None
+    grading_status: str
+    feedback: str | None
+    answered_at: datetime
+
+
+@dataclass(frozen=True)
+class KbStatus:
+    """助教知识库状态（teaching /kb/status 的投影）。"""
+
+    is_rebuilding: bool
+    total_documents: int
+    ready_documents: int
+    indexing_documents: int
+    failed_documents: int
+    pending_documents: int
+    total_chunks: int
+    documents: tuple[dict, ...] = ()
+
+
+@dataclass(frozen=True)
+class KbRebuildResult:
+    """一次重建的结果（teaching /kb/rebuild 的投影）。"""
+
+    processed: int
+    skipped: int
+    failed: int
+    total_chunks: int
+    errors: tuple[dict, ...] = ()
+
+
+@dataclass(frozen=True)
+class UploadedDocument:
+    """上传成功后返回给前端的信息。"""
+
+    course_id: str
+    title: str
+    file_path: str
+    file_type: str
+    size_bytes: int
+
+
+@dataclass(frozen=True)
+class AdminUserSummary:
+    """后台用户列表项（不返回任何凭证字段）。"""
+
+    user_id: str
+    username: str
+    display_name: str | None
+    phone_masked: str | None
+    status: str
+    created_at: datetime
+    role_codes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class RoleSummary:
+    """角色及其权限码。"""
+
+    role_id: str
+    role_code: str
+    role_name: str
+    permissions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class PageResult:
     """分页结果，对应 api-contract §2 的 {items,page,page_size,total}。"""
 

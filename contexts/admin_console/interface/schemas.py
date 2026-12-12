@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, field_serializer
 
@@ -99,3 +99,193 @@ class FollowUpResultOut(BaseModel):
     @field_serializer("last_follow_up_at")
     def _ser_time(self, value: datetime) -> str:
         return iso_z(value) or ""
+
+
+# ---------------------------------------------------------------- 会话（FR-029）
+class ConversationItemOut(BaseModel):
+    conversation_id: str
+    source: str
+    user_id: str | None = None
+    visitor_id: str | None = None
+    message_count: int
+    first_at: datetime
+    last_at: datetime
+
+    @field_serializer("first_at", "last_at")
+    def _ser_time(self, value: datetime) -> str:
+        return iso_z(value) or ""
+
+
+class MessageOut(BaseModel):
+    message_id: str
+    role: str
+    message: str
+    course_id: str | None = None
+    source_refs: list | None = None
+    sequence_no: int
+    create_time: datetime
+
+    @field_serializer("create_time")
+    def _ser_time(self, value: datetime) -> str:
+        return iso_z(value) or ""
+
+
+class ConversationDetailOut(BaseModel):
+    conversation_id: str
+    source: str
+    messages: list[MessageOut]
+
+
+# ---------------------------------------------------------------- 题目（FR-027 只读）
+class QuestionItemOut(BaseModel):
+    question_id: str
+    practice_id: str
+    video_id: str | None = None
+    chapter_id: str | None = None
+    question_type: str
+    status: str
+    full_score: float
+    created_at: datetime
+
+    @field_serializer("created_at")
+    def _ser_time(self, value: datetime) -> str:
+        return iso_z(value) or ""
+
+
+# ---------------------------------------------------------------- 课件文档（FR-030 只读）
+class DocumentItemOut(BaseModel):
+    document_id: str
+    course_id: str
+    title: str
+    file_type: str
+    version: int
+    status: str
+    chunk_count: int
+    indexed_at: datetime | None = None
+    error_message: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+    @field_serializer("indexed_at", "created_at", "updated_at")
+    def _ser_time(self, value: datetime | None) -> str | None:
+        return iso_z(value)
+
+
+# ---------------------------------------------------------------- 练习记录（FR-033 只读）
+class PracticeSessionItemOut(BaseModel):
+    practice_id: str
+    student_id: str
+    course_id: str
+    course_title: str
+    session_type: str
+    status: str
+    started_at: datetime
+    submitted_at: datetime | None = None
+    total_score: float | None = None
+    full_score: float
+    answered_count: int
+    correct_count: int
+
+    @field_serializer("started_at", "submitted_at")
+    def _ser_time(self, value: datetime | None) -> str | None:
+        return iso_z(value)
+
+
+class AnswerDetailOut(BaseModel):
+    question_id: str
+    question_type: str
+    chapter_id: str | None = None
+    full_score: float
+    is_correct: bool | None = None
+    score: float | None = None
+    grading_status: str
+    feedback: str | None = None
+    answered_at: datetime
+
+    @field_serializer("answered_at")
+    def _ser_time(self, value: datetime) -> str:
+        return iso_z(value) or ""
+
+
+# ---------------------------------------------------------------- 向量化触发（FR-031）
+class IndexingAcceptedOut(BaseModel):
+    scope: Literal["document", "all"]
+    document_id: str | None = None
+    status: Literal["triggered"]
+
+
+# ---------------------------------------------------------------- 上传与知识库（FR-030/031）
+class UploadResultOut(BaseModel):
+    course_id: str
+    title: str
+    file_path: str
+    file_type: str
+    size_bytes: int
+    rebuild: KbRebuildOut
+
+
+class KbRebuildOut(BaseModel):
+    processed: int
+    skipped: int
+    failed: int
+    total_chunks: int
+    errors: list[dict] = Field(default_factory=list)
+
+
+class KbRebuildRequest(BaseModel):
+    course_id: str | None = Field(default=None, description="不传=全部课程")
+    force: bool = Field(default=False, description="true 会重算全库，费用高，前端需二次确认")
+
+
+class KbDocumentOut(BaseModel):
+    """助教返回的单个文档状态，字段原样透传。"""
+
+    document_id: str | None = None
+    course_id: str | None = None
+    title: str | None = None
+    version: int | None = None
+    status: str | None = None
+    chunk_count: int | None = None
+    indexed_at: str | None = None
+    error_message: str | None = None
+
+
+class KbStatusOut(BaseModel):
+    is_rebuilding: bool
+    total_documents: int
+    ready_documents: int
+    indexing_documents: int
+    failed_documents: int
+    pending_documents: int
+    total_chunks: int
+    documents: list[dict] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------- 用户与角色（ManageUsers）
+class UserItemOut(BaseModel):
+    user_id: str
+    username: str
+    display_name: str | None = None
+    phone_masked: str | None = None
+    status: Literal["active", "disabled"]
+    created_at: datetime
+    role_codes: list[str] = Field(default_factory=list)
+
+    @field_serializer("created_at")
+    def _ser_time(self, value: datetime) -> str:
+        return iso_z(value) or ""
+
+
+class UpdateUserStatusRequest(BaseModel):
+    status: Literal["active", "disabled"]
+
+
+class AssignRolesRequest(BaseModel):
+    role_codes: list[str] = Field(default_factory=list, description="整份替换，传空数组=清空角色")
+
+
+class RoleOut(BaseModel):
+    role_id: str
+    role_code: str
+    role_name: str
+    permissions: list[str] = Field(default_factory=list)
