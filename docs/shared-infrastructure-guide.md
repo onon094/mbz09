@@ -1,5 +1,7 @@
 # Shared 公共设施接入指南
 
+> 2026-12-12首轮协同补充：[R2接入](shared-agent-integration-v2.md) · [冲突协调](adr/20261212-shared-round1-reconciliation.md)。本指南现行import/签名未改变，以下候选能力未在本轮实现。
+
 当前基线：2026-12-11，集中 ORM v0.5、SQLite/Milvus Lite、真实 OpenAI 兼容客户端、五个空业务 Router。本文只描述实际存在的接口；业务功能和业务数据权限仍由对应组员开发。操作规则看 [AGENTS](../AGENTS.md)，通俗协作说明看 [开会版](team-meeting-guide.md)。
 
 ## 1. 目录与依赖边界
@@ -382,3 +384,16 @@ lint-imports
 当前没有业务 HTTP 接口、登录/访客签发端点、完整 RBAC/课程归属校验、自动建库启动钩子、真实课程 Adapter、Embedding/Collection/RAG、模型工具调用编排、统一结构化输出/计费监控、会话删除/匿名转登录合并或 JWT 撤销。这些不应被“公共设施已完成”误解为已上线。
 
 MySQL 实例、正式 Milvus 和真实 Redis 连接需部署环境单独验证；通过方言编译/Mock 不代表真实服务验证。真实模型测试看交付报告的实际结果，不把缺 Key 描述为通过。公开接口后续变化须组长及消费者协调，不能由 Agent 单方破坏。
+
+## 15. 首轮报告后的兼容性说明（文档更新）
+
+- 现行Store.append_message没有answer_type；ConversationMessage也无该列。助教要求的可选字段放入下一版迁移候选，不通过把数据塞进source_refs绕开发布。普通sales调用保持不变。
+- 现行Settings没有EMBEDDING_*/RERANK_*属性，extra=ignore会忽略未知环境变量；仅在.env新增变量不会让模块可直接使用它。九个名称与懒校验/SecretStr要求见协调记录C10，统一实现前使用测试依赖注入。
+- 真实用户/访客Python技术组件已存在，但没有/auth/visitor HTTP、外部平台到本地JWT的登录桥接、refresh/logout或RBAC seed。不要将前端外部登录成功当成本地认证可用。
+- 没有全局会话统计Port或绕过owner的开关；热门课程可选聚合建议延期。后台跨来源阅读也需要独立授权的只读能力，不能伪装成另一个用户的普通查询。
+- 代码依赖基线仍为requirements/pyproject的现有锁定版本；使用asyncmy、显式argon2-cffi/jsonschema/tzdata。向量为vector可选组，不从其他分支整份覆盖依赖；Python3.11、LangGraph和本地torch不是本轮公共基线。
+- 草稿复用pending不改变表结构，但会影响判分和学情语义；只有in_progress会话下的归属匹配作答可按草稿处理。跟进通过sales所有权能力，admin不默认直接写crm_lead。
+- 固定RATE_LIMITED/429现有错误码文档，不代表所有端点已实现限流；模型文本增量不代表完整业务SSE/usage协议已经可用。
+- 普通JSON和source_refs对外字段均snake_case。v0.5调用说明中的引用示例已统一命名；其他分支若有旧JSON对象，先在边界显式转换，不能本轮自动改历史数据。
+
+具体负责人与接入顺序见 [第二轮协同说明](shared-agent-integration-v2.md)；当前代码/配置/Schema不因文档建议自动升级。
