@@ -387,6 +387,34 @@ class PracticeRepository:
         )
         return summaries, total
 
+    async def latest_session_id(self, student_id: str, session_type: str) -> str | None:
+        """查询某学生某类型最新创建的会话 ID（包含已提交会话）。
+
+        参数:
+            student_id: 学生 ID。
+            session_type: practice 或 chapter_exam。
+
+        返回:
+            str | None: started_at 最大的会话 ID；该学生该类型没有会话时为 None。
+
+        说明:
+            先按 started_at 倒序、再按 practice_id 倒序兜底，保证同一微秒内结果稳定。
+            该查询用于判断“当前唯一有效的未完成会话”：比它更早的 in_progress 即使
+            数据仍在库中，也已在更新会话创建时被替换，不能再继续。
+        """
+        return await self.session.scalar(
+            select(PracticeSession.practice_id)
+            .where(
+                PracticeSession.student_id == student_id,
+                PracticeSession.session_type == session_type,
+            )
+            .order_by(
+                PracticeSession.started_at.desc(),
+                PracticeSession.practice_id.desc(),
+            )
+            .limit(1)
+        )
+
     async def list_in_progress(self, student_id: str) -> list[SessionSummary]:
         """查询某学生全部未完成会话（不分页，按开始时间倒序）。
 
@@ -394,7 +422,8 @@ class PracticeRepository:
             student_id: 学生 ID。
 
         返回:
-            list[SessionSummary]: 未完成会话摘要。
+            list[SessionSummary]: 未完成会话摘要；可能包含已被更新会话替换的旧记录，
+                是否仍有效由 application 层用 latest_session_id 过滤。
         """
         summaries, _ = await self._query_summaries(
             [

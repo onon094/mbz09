@@ -7,7 +7,7 @@
 端点（设计说明书 §11）：
 - POST   /sessions                         创建练习/考试会话（201）
 - POST   /sessions/{practice_id}/answers   提交作答（200，幂等）
-- GET    /sessions                         历史列表（仅已提交）
+- GET    /sessions                         历史   列表（仅已提交）
 - GET    /sessions/in-progress             未完成会话（静态路径必须先注册）
 - GET    /sessions/{practice_id}           会话详情（按状态脱敏）
 """
@@ -183,7 +183,7 @@ async def list_in_progress(
     service: Annotated[PracticeService, Depends(get_practice_service)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict:
-    """查询未完成会话，供前端决定「继续上次 / 新建」。
+    """查询当前有效未完成会话，每种类型最多一条，供前端决定「继续 / 重新出题」。
 
     参数:
         student_id: 当前学生 ID。

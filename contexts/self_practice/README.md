@@ -13,7 +13,7 @@
 | POST | `/practice/sessions` | 创建练习/考试会话，201，响应脱敏题面 |
 | POST | `/practice/sessions/{practice_id}/answers` | 提交作答，200；已提交会话幂等返回既有成绩 |
 | GET | `/practice/sessions` | 历史列表，仅 `status=submitted`，支持 `session_type/page/page_size` |
-| GET | `/practice/sessions/in-progress` | 未完成会话，`{items,total}` |
+| GET | `/practice/sessions/in-progress` | 未完成会话，`{items,total}`；每种类型只返回最新一条，旧 `in_progress` 视为已舍弃 |
 | GET | `/practice/sessions/{practice_id}` | 会话详情；未提交脱敏，已提交返回完整回顾 |
 
 全部端点要求有效本地用户（`get_current_user`）；`student_id` 只取验签 Token，
@@ -32,6 +32,8 @@ interface/       schemas、dependencies、router
   `shared.infrastructure.db.models` 导入，不在本模块声明 ORM/Base/Engine。
 - 仓储只 `flush`，用例用 `shared.infrastructure.db.session.transaction` 提交；
   创建会话写会话+全部题目，提交判分写作答+回填会话，均为单事务。
+- 未完成会话每种类型只保留最新一条；旧 `in_progress` 不物理删除，仍计入每日限额，
+  但不在未完成列表返回，详情/提交统一 404。
 - 限额：练习 2 次/考试 1 次，按 UTC+8 自然日、模块级 `asyncio.Lock` 串行；
   同一练习并发提交也有进程内锁，数据库唯一约束作为多进程兜底。
 

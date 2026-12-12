@@ -185,7 +185,7 @@ class PracticeService:
             SubmitResult: 总分、正确数与逐题结果（含答案、解析）。
 
         异常:
-            NotFoundError: 会话不存在或不属于本人（404）。
+            NotFoundError: 会话不存在、不属于本人，或旧 in_progress 已被替换（404）。
             ValidationError: 作答形状非法（422）。
             UpstreamError: 判分结果不符合契约（502）。
 
@@ -229,6 +229,7 @@ class PracticeService:
         stored = await repository.get_session(practice_id, student_id)
         if stored is None:
             raise NotFoundError("练习不存在")
+        await self._ensure_active_in_progress(repository, stored, student_id)
         questions = await repository.list_questions(practice_id)
         if stored.status == "submitted":
             existing = await repository.list_answers(practice_id, student_id)
@@ -317,22 +318,66 @@ class PracticeService:
     async def list_in_progress(
         self, session: AsyncSession, *, student_id: str
     ) -> list[SessionSummary]:
-        """查询当前学生全部未完成会话（不分页）。
+        """查询当前学生每种类型唯一有效的未完成会话。
 
         参数:
             session: 当前请求的 AsyncSession。
             student_id: 当前学生 ID。
 
         返回:
-            list[SessionSummary]: 未完成会话摘要。
+            list[SessionSummary]: 每种类型最多一条；最新一条已提交时该类型不返回。
+
+        说明:
+            新旧判定按该学生该类型全部会话（含已提交）的 started_at 取最新一条。
+            这样最新会话提交后，更早的 in_progress 不会重新出现在未完成列表里。
         """
-        return await PracticeRepository(session).list_in_progress(student_id)
+        repository = PracticeRepository(session)
+        summaries = await repository.list_in_progress(student_id)
+        # 每种类型最新会话 ID；不在白名单内的 in_progress 都视为已被替换。
+        latest_ids = {
+            session_type: await repository.latest_session_id(student_id, session_type)
+            for session_type in ("practice", "chapter_exam")
+        }
+        return [
+            summary
+            for summary in summaries
+            if latest_ids.get(summary.session_type) == summary.practice_id
+        ]
+
+    async def _ensure_active_in_progress(
+        self,
+        repository: PracticeRepository,
+        stored: StoredSession,
+        student_id: str,
+    ) -> None:
+        """确认未完成会话没有被更新会话替换。
+
+        参数:
+            repository: 当前请求的仓储。
+            stored: 已按归属查到的会话快照。
+            student_id: 当前学生 ID。
+
+        返回:
+            无；未完成且仍是最新会话时直接返回。
+
+        异常:
+            NotFoundError: 该 in_progress 会话已被更新会话替换（404）。
+
+        说明:
+            已提交会话不受此限制，仍可查看结果与回顾。用“该类型全部会话的最新一条”
+            而不是“最新一条 in_progress”，避免最新会话提交后旧会话重新变为可继续。
+        """
+        if stored.status != "in_progress":
+            return
+        latest_id = await repository.latest_session_id(student_id, stored.session_type)
+        if latest_id != stored.practice_id:
+            raise NotFoundError("练习不存在")
 
     @_translate_database_errors
     async def get_session_detail(
         self, session: AsyncSession, *, student_id: str, practice_id: str
     ) -> SessionDetail:
-        """查询会话详情；不存在或越权统一 404。
+        """查询会话详情；不存在、越权或已被替换统一 404。
 
         参数:
             session: 当前请求的 AsyncSession。
@@ -343,12 +388,13 @@ class PracticeService:
             SessionDetail: 会话、题目、作答与聚合计数。
 
         异常:
-            NotFoundError: 会话不存在或不属于本人（404）。
+            NotFoundError: 会话不存在、不属于本人，或旧 in_progress 已被替换（404）。
         """
         repository = PracticeRepository(session)
         stored = await repository.get_session(practice_id, student_id)
         if stored is None:
             raise NotFoundError("练习不存在")
+        await self._ensure_active_in_progress(repository, stored, student_id)
         questions = await repository.list_questions(practice_id)
         answers = await repository.list_answers(practice_id, student_id)
         return SessionDetail(
