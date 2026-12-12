@@ -5,7 +5,8 @@
 domain 与 shared 的真实模型入口 ``ainvoke_llm``；不暴露 REST、不直接读写数据库。
 
 配置来源（均由模块常量给出，符合设计说明书 §8.4）：
-- 单次输出上限 LLM_MAX_TOKENS=2048，决定不定项 ≤5、论述 ≤3、场景 ≤1；
+- 单次输出上限由 LLM_MAX_TOKENS 控制，必须 ≥4096（本地 8192）；论述 3 题实测约
+  2.2k~3k tokens，2048 会在 JSON 中途截断，整批作废并放大补题耗时；
 - 并发 Semaphore(3)，失败业务侧重试 1 次，仍失败丢弃该批并记 warning；
 - 某题型总数不足时最多补题四轮，补题只补差额，避免整卷缺题；
 - 每批结果先过质量门禁（确定性校验 + 可选语义评审），再进入近似去重和补题；
@@ -47,7 +48,7 @@ from shared.infrastructure.llm import ainvoke_llm
 
 logger = logging.getLogger(__name__)
 
-# 每批题量：受 LLM_MAX_TOKENS=2048 约束（§8.4）。
+# 每批题量：论述 3 题约需 2.2k~3k 输出 token，LLM_MAX_TOKENS 必须 ≥4096（§8.4）。
 BATCH_SIZES: dict[str, int] = {"indefinite": 5, "essay": 3, "scenario": 1}
 # 模型并发上限（§8.4）。
 MAX_CONCURRENCY = 3
@@ -515,13 +516,17 @@ class ExamPaperGeneratorAdapter:
                         },
                     )
                 return questions
-            except Exception:
+            except Exception as exc:
                 logger.warning(
                     "practice_generation_batch_failed",
                     extra={
                         "question_type": question_type,
                         "batch_index": batch_index,
                         "retry": attempt,
+                        # 记录失败类型与简短原因，便于区分模型截断、JSON 非法和网络错误；
+                        # 不记录模型原文，避免日志膨胀或泄露参考答案。
+                        "error_type": type(exc).__name__,
+                        "error_message": str(exc)[:200],
                     },
                 )
         warnings.append(f"{question_type}_batch_failed: {batch_index}")

@@ -25,6 +25,8 @@
 ```
 
 - 单批失败丢弃该批并记 warning；全部失败抛 `UpstreamError`，编排者不落库。
+- 单次输出上限由 `LLM_MAX_TOKENS` 控制，必须 ≥4096（本地 8192）：论述 3 题实测约
+  2.2k~3k tokens，2048 会在 JSON 中途截断，表现为 `*_batch_failed`、补题变慢和缺题。
 - 代码题仅当存在 ≥15 行围栏代码块时生成；没有可挖标识符时跳过并记 warning。
 - 模型输出允许额外 `source_index`（用于溯源到 video_id/chapter_id），适配器会在
   返回前删除内部素材下标，对编排者保持冻结 Schema。
