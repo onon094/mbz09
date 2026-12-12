@@ -1,7 +1,9 @@
 # AGENTS.md — 码帮智教育智能体平台团队开发规约
 
 > 适用于仓库内所有 AI 编程助手及五人开发团队。目标：模块独立开发、公共文件单一维护者、契约先行、最小改动、可重复测试、低冲突合并。
-> 本文件定义协作约束，不替代需求文档及已冻结的 API、端口、数据库契约。版本：2026-12-11，数据库基线 v0.5。实际目录以现有仓库为准，不得为迎合示例擅自重构。
+> 本文件定义协作约束，不替代需求文档及已冻结的 API、端口、数据库契约。版本：2026-12-12（首轮协同文档R2），数据库基线仍为 v0.5。实际目录以现有仓库为准，不得为迎合示例擅自重构。
+
+协同入口：[第二轮Agent接入](docs/shared-agent-integration-v2.md) · [首轮冲突与方案](docs/adr/20261212-shared-round1-reconciliation.md)。需求单状态不代表代码已实现，未发布的候选契约不得用于生产调用。
 
 ## 1. 开工前必须执行
 
@@ -72,7 +74,7 @@
 
 - Domain 尽量保持纯 Python，不依赖 FastAPI、SQLAlchemy、Redis、LLM SDK。
 - Application 负责业务编排，通过 Port 注入能力，不直接绑定外部模型客户端。
-- Infrastructure 负责 Repository、ORM 到领域对象的映射、Adapter、外部服务；ORM 声明集中于 shared/database/models（如已有等效集中路径则沿用），由组长维护。
+- Infrastructure 负责 Repository、ORM 到领域对象的映射、Adapter、外部服务；ORM 声明集中于 shared/infrastructure/db/models/，由组长维护。
 - Interface 负责 HTTP 请求、DTO、认证、调用用例，不承载复杂业务规则。
 - Shared 不依赖任何 Context 或 API；组长集中维护已确认的十张 ORM 及公共会话访问基础，其余业务规则不得塞入 Shared。
 - 各叶子领域不能直接导入彼此的内部 Service、ORM 或 Repository。
@@ -83,7 +85,7 @@
 ## 5. 契约与命名规则
 
 - API 统一遵守已冻结的 JSON 响应、HTTP 状态码、认证和字段命名规范。
-- 正式 API 使用既有 ok()、异常类和配置；不得自定义另一套全局响应。
+- 正式API沿用现有成功直接对象与错误协议、异常类和配置；ok()仅为可选helper（见第13节），不得强制包一层或另造全局响应。
 - 不擅自修改已有 URL、参数、返回字段、题型枚举、模型字段、端口签名或业务规则。
 - 新增可选字段也应同步契约；破坏性变更须经组长及消费者确认。
 - Python、数据库及外部 JSON 字段统一 snake_case；组长已确认修正 v0.5 的 camelCase 文字，禁止新增全局 camelCase alias。
@@ -96,7 +98,7 @@
 
 ## 6. 数据库与迁移（集中 ORM）
 
-- 唯一数据库入口：沿用项目 Shared 的 Base、Engine、Session、get_db；新增集中模型目录 shared/database/models（路径按现有架构调整）。所有表只声明一次。
+- 唯一数据库入口：沿用项目 Shared 的 Base、Engine、Session、get_db；新增集中模型目录 shared/infrastructure/db/models/。所有表只声明一次。
 - 组长按《数据库设计_v0.5.md》《数据表调用说明_v0.5.md》统一实现全部 10 张表及模型注册。按业务拆分模型文件 practice.py、sales.py、teaching.py、identity.py、conversation.py；禁止在 contexts 中再声明 ORM、Base 或 Engine。
 - 组员在自己的 infrastructure/repository 中导入集中 ORM 并实现查询、写入及映射；不得绕过领域服务直接写其他模块表。跨域读通过公开端口或批准的只读投影。
 - 本地每人独立 SQLite，测试使用临时 SQLite；开启外键检查，内存数据库跨线程测试采用合适连接池。唯一约束、索引、JSON 默认工厂、UTC 时间、Decimal、UUID 均按数据字典，兼容 MySQL。
@@ -229,7 +231,7 @@
 3. 字段映射与 API/端口一致性；新增字段、配置或依赖需求（无则写无）。
 4. 测试所用独立 SQLite 路径、Mock 外部依赖、事务边界。
 
-不得以“表已确认”为由编辑 shared/models 或迁移，也不得新增临时 ORM/种子数据让未确认设计成为事实。尚未确认的表或字段暂停相应持久化，允许 Mock、纯逻辑和已确认契约测试继续。
+不得以“表已确认”为由编辑 shared/infrastructure/db/models/ 或迁移，也不得新增临时 ORM/种子数据让未确认设计成为事实。尚未确认的表或字段暂停相应持久化，允许 Mock、纯逻辑和已确认契约测试继续。
 
 ### 13.3 当前公共调用约定
 
@@ -248,3 +250,14 @@
 - 公共/跨模块冲突交组长，列出双方意图；本人目录冲突也只能在当前开发者授权内理解双方语义后处理。
 - 不盲选 ours/theirs，不删除功能、弱化测试或关闭架构检查，不以“只改一行”绕过文件归属。
 - 空 Router 已注册不代表业务接口已开发；未完成装配、迁移、外部验证分别如实报告，不能描述为已上线。
+
+## 14. 首轮完成后的文档协调与接入状态（2026-12-12）
+
+- 每次接入先读docs/shared-agent-integration-v2.md及实际分支/commit；模块报告称完成不等于Shared分支已集成。引用不存在的业务工厂前先核对真实导出。
+- docs/协同申请/五份材料是本轮用户提供的输入快照，保留原文；不恢复每任务强制申请文件制度。后续仍在群聊/PR说明公共需求。
+- 当前十表89列、Store无answer_type，Settings无EMBEDDING_*/RERANK_*；HTTP访客/身份桥接和业务服务装配也未在本轮实现。新增列/表须先确认新数据字典再迁移，不改初始revision、不放宽测试换绿灯。
+- 平台token和本地JWT分开；本地sys_user映射/权限不能由前端角色、自报ID或未验证外部JWT代替。没有账号管理页面不等于取消本地身份基础。
+- 后台权限码、审计取舍、跨域跟进Port、草稿及SSE完整DTO按协调记录继续确认；建议方案不等于生产写入/权限特批。
+- 保留当前锁定依赖与Python3.10；其他分支无锁requirements不自动覆盖。MySQL异步asyncmy不替换为同步PyMySQL，显式依赖不依赖偶然传递安装。
+- UI范围减法不自动删除其他领域或其输入契约。普通会话不开放任意全局读取；临时直接跨域写适配器不默认进入正式装配。
+- 真正合入业务Router时由组长更新“必须空”旧断言为端点/前缀/唯一性/鉴权/单模块隔离；架构例外仅限批准的精确依赖方向。未经实际验证不报告联调成功。

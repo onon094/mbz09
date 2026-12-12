@@ -2,6 +2,12 @@
 
 面向营销客服、教学答疑、练习考试及学情管理的教育智能体平台。沿用 DDD、Ports & Adapters 模块化单体；本轮交付公共设施基线，业务功能由四名组员分别完成。
 
+## 首轮开发后的协同入口（2026-12-12）
+
+各模块的首轮报告已收集，当前Shared分支仍是公共骨架；报告中的业务代码尚未在本分支合入。新增文档：[第二轮Agent接入](docs/shared-agent-integration-v2.md)、[冲突与解决方案](docs/adr/20261212-shared-round1-reconciliation.md)、[本轮修改报告](docs/shared-round1-review-report.md)。本轮只协调文档，十表89列/配置/运行时代码保持原状。
+
+新run.py、访客HTTP、身份桥接、answer_type、线上Embedding/Rerank配置等都属于后续待办，不能照需求单当成已可用功能。当前启动命令仍是下文uvicorn；成员的完成度和测试数不替代公共集成验收。
+
 ## 技术栈与本地方案
 
 Python 3.10、FastAPI、Pydantic v2/Settings、SQLAlchemy 2.x async、Alembic、OpenAI SDK、HTTPX、pytest、Ruff、import-linter；前端沿用 Vue 3 + Vite + Pinia。
