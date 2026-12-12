@@ -1,0 +1,30 @@
+/* Element Plus 主题变量对齐品牌色，只覆盖变量，不改组件结构。 */
+:root {
+  --el-color-primary: #4f46e5;
+  --el-color-primary-light-3: #7f78ec;
+  --el-color-primary-light-5: #a5a0f2;
+  --el-color-primary-light-7: #cbc8f7;
+  --el-color-primary-light-8: #dedcf9;
+  --el-color-primary-light-9: #eef0ff;
+  --el-color-primary-dark-2: #4338ca;
+
+  --el-color-success: #0f9f7a;
+  --el-color-warning: #b45309;
+  --el-color-danger: #dc2626;
+  --el-color-info: #5b6472;
+
+  --el-text-color-primary: #1b1f2a;
+  --el-text-color-regular: #5b6472;
+  --el-text-color-secondary: #98a1b2;
+  --el-border-color: #e6e8ef;
+  --el-border-color-light: #eef0f5;
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-font-size-base: 14px;
+  --el-bg-color: #ffffff;
+  --el-fill-color-blank: #ffffff;
+}
+
+.el-button {
+  font-weight: 500;
+}
