@@ -1,5 +1,7 @@
 # 公共端口与调用契约
 
+> R2入口：[第二轮Agent接入说明](shared-agent-integration-v2.md)。现行签名与下一轮候选必须区分，字段升级/业务端口未落地时不得照候选签名调用。
+
 本文描述当前真实存在的公共接口，完整示例见 [Shared 接入指南](shared-infrastructure-guide.md)。使用方领域 Port 放本人 domain/application；Shared 实现不反向依赖业务。业务消费签名发布后不得单方破坏。
 
 ## 1. LLM（简化真实客户端）
@@ -71,3 +73,15 @@ TokenService 的 sub 为 sys_user.user_id 或后端签发的 visitor UUID；iden
 当前 Context 是骨架，出题/批改、课程、学情回流等具体领域 Port 不在本轮代写。原文中的题库/事件示例不代表已实现或已确认新增表/接口。业务负责人依据需求在自己目录提出签名，跨域消费者与组长确认后由公共装配注入，避免直接导入内部实现。
 
 不实现事件总线/Outbox 表、不新增未批准依赖，也不提前注册业务工具。端口/字段变更须沟通消费者；公共变化在群聊或 PR 说明，不建立独立申请文件。架构检查必须通过。
+
+## 8. 首轮协同候选（未实现，不覆盖上文现行签名）
+
+- ConversationStore.answer_type：仅下一版兼容扩展候选；字段/迁移/Store一起发布前，append_message仍是第3节签名。sales不必为未使用可选字段改调用，teaching必须验收真实读回，不能只靠hasattr/签名探测认定已持久化。
+- 访客签发已有Python函数shared.infrastructure.security.identity.issue_visitor_token(settings)，返回(visitor_id,token)；POST /auth/visitor尚未实现。用户身份桥接是领域业务，不改成Shared认可任意外部JWT。
+- 跟进写入由admin使用方定义Port，sales实现/维护crm_lead规则，组长装配；方法签名由双方确认。不能在admin导入sales内部Repository，更不能让Shared导入sales。
+- PracticeService装配样例中的build_practice_service等未出现在本分支；先提供真实公开导出/资源所有权/测试，再由API生命周期按所选模块装配。没有新建正式应用工厂的需求。
+- Embedding/Rerank仅配置名预留，暂无Shared客户端/Port及Settings属性；不自动恢复复杂供应商体系。聊天模型Key/维度不能默认为向量模型参数。
+- 普通ConversationStore保留owner/source隔离；热门课程跨用户聚合为可选超范围，建议延期。后台全局读取若需要，由受鉴权的专用只读Port/投影处理，不增加绕过普通会话鉴权的开关。
+- 源于外部平台的课程/身份响应在领域Adapter归一；保留现有分页与字符串错误码。UI角色/权限临时码不能成为后端授权数据。
+
+实现/消费方和待办状态详见 [冲突协调记录](adr/20261212-shared-round1-reconciliation.md)。
