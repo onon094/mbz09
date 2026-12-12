@@ -73,6 +73,36 @@ async def test_create_exam_uses_mock_source_and_fixed_counts(env, exam_payload):
     assert len(stored.video_ids) == 8
 
 
+async def test_exam_summary_code_block_generates_code_question(env):
+    code_block = "\n".join(f"value_{index} = {index}" for index in range(20))
+    payload = {
+        "session_type": "chapter_exam",
+        "course_id": "exam-code-course",
+        "course_title": "含代码摘要的章节考试",
+        "videos": [
+            {
+                "video_id": f"exam-code-video-{index + 1}",
+                "chapter_id": "exam-code-chapter",
+                "title": f"代码视频{index + 1}",
+                "summary": f"代码摘要第{index + 1}节\n```python\n{code_block}\n```",
+            }
+            for index in range(8)
+        ],
+    }
+    response = await env.client.post(
+        "/api/v1/practice/sessions", json=payload, headers=env.headers
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    # 章节考试上下文是 summary；summary 中 20 行代码应触发 1 道代码题。
+    assert body["question_count"] == 27
+    assert body["full_score"] == 270.0
+    assert any(
+        question["question_type"] == "code" for question in body["questions"]
+    )
+    assert "code_skipped: no_code_block" not in body["warnings"]
+
+
 async def test_inline_content_skips_course_source(env, practice_payload):
     payload = practice_payload()
     payload["course_id"] = "course-not-in-snapshot"
@@ -100,7 +130,7 @@ async def test_create_requires_valid_local_user(env, practice_payload):
     assert invalid_response.status_code == 401
 
 
-async def test_practice_video_count_requires_at_least_one(env, practice_payload):
+async def test_practice_video_count_only_requires_at_least_one(env, practice_payload):
     response = await env.client.post(
         "/api/v1/practice/sessions",
         json=practice_payload(video_count=0),
@@ -108,6 +138,15 @@ async def test_practice_video_count_requires_at_least_one(env, practice_payload)
     )
     assert response.status_code == 422, response.text
     assert response.json()["code"] == "VALIDATION_ERROR"
+
+    # 条数不是准入条件；6 条也应正常出题，实际准入由前端累计时长控制。
+    for video_count in (1, 6):
+        response = await env.client.post(
+            "/api/v1/practice/sessions",
+            json=practice_payload(video_count=video_count),
+            headers=env.headers,
+        )
+        assert response.status_code == 201, (video_count, response.text)
 
 
 async def test_missing_inline_content_falls_back_to_source(env, practice_payload):

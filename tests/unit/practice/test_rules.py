@@ -93,13 +93,12 @@ def test_prepare_items_requires_one_valid_practice_item():
         )
 
 
-def test_practice_item_count_allows_more_than_five_but_requires_one():
+def test_practice_item_count_only_requires_at_least_one():
     rules.validate_item_count("practice", 1)
     rules.validate_item_count("practice", 6)
+    rules.validate_item_count("practice", 100)
     with pytest.raises(ValidationError):
         rules.validate_item_count("practice", 0)
-    with pytest.raises(ValidationError):
-        rules.validate_item_count("practice", 101)
 
 
 def test_prepare_items_exam_uses_summary_and_falls_back_to_content():

@@ -369,7 +369,7 @@ class PracticeService:
             无。
 
         异常:
-            ValidationError: 课程字段为空、练习条数不在 1–100、考试显式传了空数组等。
+            ValidationError: 课程字段为空、练习条数为 0、考试显式传了空数组等。
         """
         if not command.course_id.strip():
             raise PublicValidationError("course_id 不能为空", details={"field": "course_id"})

@@ -28,9 +28,8 @@ MAX_CONTEXT_CHARS = 30000
 # 练习单条正文与考试单条摘要上限（§7.3.2）。
 PRACTICE_ITEM_MAX_CHARS = 8000
 EXAM_SUMMARY_MAX_CHARS = 800
-# 练习素材条数兜底：至少 1 条，最多 100 条；实际选择由累计时长 45–120 分钟约束。
+# 练习素材条数：至少 1 条；不设条数上限，准入只由前端累计时长 45–120 分钟控制。
 PRACTICE_MIN_ITEMS = 1
-PRACTICE_MAX_ITEMS = 100
 # 主观题及格线比例（§7.3.5 / 附录 A.3）。
 SUBJECTIVE_PASS_RATIO = 0.6
 # 题型允许的选项数（§6.2 / §8.5）。
@@ -100,17 +99,17 @@ def validate_item_count(session_type: SessionType, item_count: int) -> None:
 
     参数:
         session_type: practice 或 chapter_exam。
-        item_count: 请求 videos[] 的条数，练习至少 1 条、最多 100 条，考试至少 1 条。
+        item_count: 请求 videos[] 的条数，练习至少 1 条、不设上限；考试至少 1 条。
 
     返回:
         无。
 
     异常:
-        ValidationError: 条数不在允许区间，HTTP 422。
+        ValidationError: 条数为 0，HTTP 422。
     """
-    if session_type == "practice" and not (PRACTICE_MIN_ITEMS <= item_count <= PRACTICE_MAX_ITEMS):
+    if session_type == "practice" and item_count < PRACTICE_MIN_ITEMS:
         raise ValidationError(
-            f"练习需要 {PRACTICE_MIN_ITEMS}–{PRACTICE_MAX_ITEMS} 条视频素材",
+            "练习至少需要 1 条视频素材",
             details={"field": "videos", "count": item_count},
         )
     if session_type == "chapter_exam" and item_count < 1:
@@ -202,7 +201,7 @@ def prepare_items(
         tuple[list[ContentItem], list[str]]: 处理后的条目与告警文本列表。
 
     异常:
-        ValidationError: 条数非法；剔除空内容后练习不足 1 条或考试为 0 条。
+        ValidationError: 条数为 0；剔除空内容后练习不足 1 条或考试为 0 条。
     """
     validate_item_count(session_type, len(items))
     warnings: list[str] = []

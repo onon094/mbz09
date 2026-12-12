@@ -121,7 +121,8 @@ class ExamPaperGeneratorAdapter:
         avoid_stems = [str(stem) for stem in request.get("avoid_stems") or []]
         variation_seed = random.randrange(0, 1_000_000)
         planned = normalize_counts(request["counts"])
-        code_available = any(has_code_block(item["content"]) for item in items)
+        code_items = self._code_source_items(items, mode)
+        code_available = any(has_code_block(item["content"]) for item in code_items)
         allocated = allocate_counts(planned, code_available)
         warnings: list[str] = []
         if planned["code"] > 0 and allocated["code"] == 0:
@@ -140,7 +141,7 @@ class ExamPaperGeneratorAdapter:
                 chapter_id=request.get("chapter_id"),
             )
         )
-        questions.extend(self._build_code_question(allocated, items, warnings))
+        questions.extend(self._build_code_question(allocated, code_items, warnings))
 
         if not questions:
             raise UpstreamError("出题模型全部失败，未生成任何题目")
@@ -200,6 +201,32 @@ class ExamPaperGeneratorAdapter:
                 }
             )
         return cleaned
+
+    def _code_source_items(
+        self, items: list[dict[str, Any]], mode: str
+    ) -> list[dict[str, Any]]:
+        """返回与出题上下文一致的代码题素材。
+
+        章节考试的出题上下文是 summary（为空才回退正文前 800 字），
+        因此代码块门禁和挖空也必须看同一段文本，不能只看 content。
+
+        参数:
+            items: 清洗后的素材列表。
+            mode: practice 或 chapter_exam。
+
+        返回:
+            list[dict[str, Any]]: 代码题使用的新素材列表；视频/章节字段保持不变。
+        """
+        if mode != "chapter_exam":
+            return items
+        return [
+            {
+                **item,
+                "content": str(item.get("summary") or "")
+                or str(item.get("content") or "")[:800],
+            }
+            for item in items
+        ]
 
     async def _generate_by_types(
         self,
