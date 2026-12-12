@@ -25,6 +25,7 @@ try:
     from contexts.learning_analytics.domain.model.rows import AnswerRow
     from contexts.learning_analytics.interface import dependencies as deps
     from contexts.learning_analytics.interface.router import router
+    from shared.infrastructure.config.settings import get_settings
     from shared.infrastructure.web.dependencies import get_current_user, get_db, get_llm
 except TypeError as exc:  # pragma: no cover - 环境不匹配时跳过
     pytest.skip(
@@ -75,6 +76,9 @@ def _build_app(repo: FakeRepository, *, with_user: bool = True) -> FastAPI:
     因此注册公共异常处理器，让领域异常正确转成 403/401 的 JSON 契约。
     """
     app = FastAPI()
+    # 公共 get_current_identity 会读 app.state.settings（匿名客服开关），
+    # 临时应用需补齐，否则未带 token 的用例会 AttributeError 而非 401。
+    app.state.settings = get_settings()
     app.include_router(router, prefix="/api/v1")
     register_exception_handlers(app)
     app.dependency_overrides[get_db] = lambda: None  # 本测试不连库
