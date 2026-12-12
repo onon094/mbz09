@@ -25,40 +25,32 @@ async function settle() {
   await flushPromises()
 }
 
-describe('课程中心页', () => {
+describe('课程页', () => {
   it('加载后按 Mock 课程渲染卡片', async () => {
     const wrapper = mountPage()
     await settle()
 
     const cards = wrapper.findAll('.card')
     expect(cards.length).toBeGreaterThan(0)
-    expect(wrapper.text()).toContain('课程中心')
-    expect(wrapper.text()).toContain('由老师平台提供')
+    expect(wrapper.text()).toContain('课程')
+    expect(wrapper.text()).toContain('由老师平台维护')
   })
 
-  it('展示总数与筛选标签计数', async () => {
+  it('展示课程总数', async () => {
     const wrapper = mountPage()
     await settle()
 
     expect(wrapper.text()).toContain('共 5 门课程')
-    expect(wrapper.findAll('[role="tab"]')).toHaveLength(4)
-    expect(wrapper.text()).toContain('学习中')
-    expect(wrapper.text()).toContain('已完成')
   })
 
-  it('切换「已完成」只保留已完成课程', async () => {
+  it('不再提供「学习中 / 已完成 / 未开始」状态筛选', async () => {
     const wrapper = mountPage()
     await settle()
 
-    const completedTab = wrapper
-      .findAll('[role="tab"]')
-      .find((tab) => tab.text().includes('已完成'))
-    await completedTab.trigger('click')
-    await settle()
-
-    const cards = wrapper.findAll('.card')
-    expect(cards).toHaveLength(1)
-    expect(cards[0].text()).toContain('已完成')
+    // 状态筛选依赖学习进度，进度不在本平台范围内，一律不展示
+    expect(wrapper.findAll('[role="tab"]')).toHaveLength(0)
+    expect(wrapper.find('[role="tablist"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('支持按课程名称或简介搜索')
   })
 
   it('没有课程时展示空态并说明课程由平台维护', async () => {
@@ -67,7 +59,7 @@ describe('课程中心页', () => {
       page: 1,
       pageSize: 12,
       total: 0,
-      counts: { all: 0, learning: 0, completed: 0, not_started: 0 },
+      counts: null,
     })
 
     const wrapper = mountPage()
@@ -78,7 +70,7 @@ describe('课程中心页', () => {
     expect(wrapper.text()).not.toContain('购买流程中')
   })
 
-  it('真实平台数据没有进度时，不展示「学习中 / 已完成」筛选', async () => {
+  it('平台数据没有进度时也能正常渲染课程级信息', async () => {
     vi.spyOn(learningApi, 'listCourses').mockResolvedValueOnce({
       items: [
         {
@@ -104,13 +96,13 @@ describe('课程中心页', () => {
     const wrapper = mountPage()
     await settle()
 
-    expect(wrapper.findAll('[role="tab"]')).toHaveLength(0)
-    expect(wrapper.text()).toContain('按课程名称或简介搜索')
+    expect(wrapper.text()).toContain('支持按课程名称或简介搜索')
     expect(wrapper.text()).toContain('共 38 门课程')
     expect(wrapper.text()).toContain('8 讲')
+    expect(wrapper.text()).not.toContain('0%')
   })
 
-  it('筛选无结果时给出清除筛选入口', async () => {
+  it('搜索无结果时给出清除筛选入口', async () => {
     const wrapper = mountPage()
     await settle()
 
@@ -122,10 +114,9 @@ describe('课程中心页', () => {
       counts: null,
     })
 
-    const freshTab = wrapper
-      .findAll('[role="tab"]')
-      .find((tab) => tab.text().includes('未开始'))
-    await freshTab.trigger('click')
+    await wrapper.find('input[type="search"]').setValue('不存在的课程名')
+    // 搜索有 300ms 防抖，等待防抖 + 请求完成
+    await new Promise((resolve) => setTimeout(resolve, 350))
     await settle()
 
     expect(wrapper.text()).toContain('没有符合条件的课程')

@@ -11,41 +11,23 @@ import { useAuthStore, useLearningStore } from '@/stores'
 const learning = useLearningStore()
 const auth = useAuthStore()
 
-const TABS = [
-  { key: 'all', label: '全部' },
-  { key: 'learning', label: '学习中' },
-  { key: 'completed', label: '已完成' },
-  { key: 'not_started', label: '未开始' },
-]
-
 const keyword = ref(learning.filters.keyword)
 let searchTimer = null
 
-/** 输入防抖，避免逐字符请求；切换标签立即生效。 */
+/** 输入防抖，避免逐字符请求。 */
 watch(keyword, (value) => {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(() => learning.setKeyword(value.trim()), 300)
 })
 
 /**
- * 老师平台的课程接口不返回学习进度，此时「学习中 / 已完成」这类筛选没有数据支撑，
- * 显示出来只会让用户以为课程都还没开始。只有拿到进度数据时才展示状态筛选。
+ * 2026-12-12 收缩：「学习中 / 已完成 / 未开始」依赖学习进度，
+ * 而平台不返回进度，进度本身也不在本平台范围内，因此不再提供状态筛选。
  */
-const showStatusTabs = computed(() => learning.hasProgressData)
-
 const totalLabel = computed(() => {
   if (learning.loading && !learning.loaded) return '正在读取课程…'
   return `共 ${learning.total} 门课程`
 })
-
-function countOf(key) {
-  if (!learning.counts) return null
-  return learning.counts[key]
-}
-
-function selectTab(key) {
-  learning.setStatus(key)
-}
 
 function clearFilters() {
   keyword.value = ''
@@ -65,10 +47,10 @@ onBeforeUnmount(() => {
   <div class="my-courses page">
     <header class="head">
       <div class="head__text">
-        <h1 class="head__title">课程中心</h1>
+        <h1 class="head__title">课程</h1>
         <p class="head__desc">
-          {{ auth.isAuthenticated ? `${auth.displayName}，` : '' }}课程与视频由老师平台提供，
-          这里实时读取平台上的课程数据，并接入智能助教、练习与学情能力。
+          {{ auth.isAuthenticated ? `${auth.displayName}，` : '' }}课程由老师平台维护，
+          这里实时读取平台的课程数据；课程学习、视频与进度仍在老师平台完成。
         </p>
       </div>
       <div class="head__side">
@@ -77,22 +59,7 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="toolbar">
-      <div v-if="showStatusTabs" class="tabs" role="tablist" aria-label="按学习状态筛选">
-        <button
-          v-for="tab in TABS"
-          :key="tab.key"
-          type="button"
-          role="tab"
-          class="tab"
-          :class="{ 'is-active': learning.filters.status === tab.key }"
-          :aria-selected="learning.filters.status === tab.key"
-          @click="selectTab(tab.key)"
-        >
-          {{ tab.label }}
-          <span v-if="countOf(tab.key) !== null" class="tab__count">{{ countOf(tab.key) }}</span>
-        </button>
-      </div>
-      <span v-else class="toolbar__hint">按课程名称或简介搜索</span>
+      <span class="toolbar__hint">支持按课程名称或简介搜索</span>
 
       <div class="search">
         <label class="visually-hidden" for="course-search">搜索课程</label>
@@ -153,8 +120,7 @@ onBeforeUnmount(() => {
     />
 
     <p v-if="!learning.loading && !learning.error && learning.items.length" class="footnote">
-      课程与视频内容在老师平台维护。学习进度、章节与播放能力尚需平台提供对应接口，
-      接入前本页只展示课程本身信息，不显示虚构进度。
+      本平台不做课程管理：章节、视频、学习进度由老师平台提供，这里只展示课程本身的信息。
     </p>
   </div>
 </template>

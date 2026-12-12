@@ -11,11 +11,19 @@ export function documentTitleFor(route) {
  * 路由守卫只负责体验层（跳转、菜单、按钮展示）。
  * 真实课程权限与后台权限必须由后端校验。
  *
- * 登录只有一个入口：/login（原平台账号）。后台未登录也回该页，并带上回跳地址。
+ * 页面分工（2026-12-12 裁决）：
+ * - `/` 是登录前的公开展示页，已登录用户不需要再看一次，直接送 `/home`；
+ * - `/home` 是登录后的个人主页，未登录访问回 `/login` 并带回跳地址；
+ * - 登录只有一个入口：`/login`（原平台账号），后台未登录也回该页。
  */
 export function setupRouterGuards(router) {
   router.beforeEach((to) => {
     const auth = useAuthStore()
+
+    // 已登录还去公开页/登录页：按身份分流，避免「登录了却停在落地页」。
+    if (to.name === 'landing' && auth.isAuthenticated) {
+      return auth.isBackoffice ? { name: 'admin-dashboard' } : { name: 'home' }
+    }
 
     if (to.meta.guestOnly && auth.isAuthenticated) {
       return auth.isBackoffice ? { name: 'admin-dashboard' } : { name: 'home' }

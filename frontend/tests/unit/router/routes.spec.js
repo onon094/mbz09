@@ -29,7 +29,8 @@ describe('路由表（按使用场景划分）', () => {
   it('旧路径与已裁剪入口重定向到保留页面', () => {
     const map = Object.fromEntries(legacyRedirects.map((item) => [item.path, item.redirect.name]))
     expect(map).toEqual({
-      '/sales': 'home',
+      // 客服已整合为全站悬浮窗：未登录回公开展示页，登录后由守卫送到个人主页
+      '/sales': 'landing',
       '/teaching': 'learning',
       '/paper': 'practice',
       '/grading': 'practice-history',

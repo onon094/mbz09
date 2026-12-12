@@ -9,13 +9,23 @@ const ui = useUiStore()
 const route = useRoute()
 const router = useRouter()
 
+/**
+ * 主导航按登录态分流（2026-12-12 裁决）：
+ * - 游客：只看到公开展示页与课程（课程列表本身公开）；
+ * - 已登录：个人主页 + 课程 + 练习 + 学情，不再显示「首页」——落地页对已登录用户会直接跳个人主页。
+ * 智能客服不在导航里，它是全站悬浮窗。
+ */
 const NAV = [
-  { to: '/', label: '首页' },
-  { to: '/learning', label: '我的课程' },
-  { to: '/practice', label: 'AI 练习' },
-  { to: '/exam', label: '章节考试' },
-  { to: '/analytics', label: '学情分析' },
+  { to: '/', label: '首页', guest: true },
+  { to: '/learning', label: '课程', guest: true },
+  { to: '/home', label: '个人主页', auth: true },
+  { to: '/practice', label: 'AI 练习', auth: true },
+  { to: '/analytics', label: '学情分析', auth: true },
 ]
+
+const navItems = computed(() =>
+  auth.isAuthenticated ? NAV.filter((item) => item.auth) : NAV.filter((item) => item.guest),
+)
 
 const menuOpen = ref(false)
 const menuRef = ref(null)
@@ -44,7 +54,8 @@ function logout() {
   auth.logout()
   closeMenu()
   ui.closeMobileNav()
-  router.push({ name: 'home' })
+  // 回到公开落地页：/home 需要登录，直接推 home 会被守卫弹回登录页。
+  router.push({ name: 'landing' })
 }
 
 watch(
@@ -69,7 +80,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocumentClick))
 
       <nav class="nav" aria-label="主导航">
         <RouterLink
-          v-for="item in NAV"
+          v-for="item in navItems"
           :key="item.to"
           :to="item.to"
           class="nav__item"
@@ -125,7 +136,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocumentClick))
 
     <div v-if="ui.mobileNavOpen" id="mobile-nav" class="mobile">
       <RouterLink
-        v-for="item in NAV"
+        v-for="item in navItems"
         :key="item.to"
         :to="item.to"
         class="mobile__item"

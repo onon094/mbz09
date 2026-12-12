@@ -3,6 +3,7 @@ import { LAYOUT } from '@/router/layout'
 
 import Forbidden from '@/views/Forbidden.vue'
 import Home from '@/views/Home.vue'
+import LandingView from '@/views/LandingView.vue'
 import CourseDetailView from '@/views/learning/CourseDetailView.vue'
 import MyCoursesView from '@/views/learning/MyCoursesView.vue'
 import LoginView from '@/views/LoginView.vue'
@@ -12,10 +13,11 @@ import PendingView from '@/views/PendingView.vue'
 /**
  * 前端路由按用户使用场景划分，与后端 Context / API 路径解耦。
  *
- * 范围约定（本次调整）：
+ * 范围约定（2026-12-12 组长裁决）：
  * - 不做本地注册、账号绑定：账号统一来自老师平台授权，登录只有一个入口；
- * - 不做课程浏览与购买：课程、订单、支付留在原平台，这里只消费已授权课程；
- * - 保留的页面都是智能体能力或其载体。
+ * - 不做课程管理：课程、章节、视频、进度留在原平台，这里只读课程基础数据与资料；
+ * - 智能客服不占页面入口，以全站悬浮窗形式出现在「登录前的展示页」与「登录后的个人主页」；
+ * - 助教、练习、学情等其余入口放在登录后的个人主页 `/home`。
  */
 const pending = (title, phase, extra = {}) => ({
   component: PendingView,
@@ -24,10 +26,18 @@ const pending = (title, phase, extra = {}) => ({
 
 export const studentRoutes = [
   {
+    // 公开落地页：未登录可见，只展示客服价值、平台课程与账号说明。
     path: '/',
+    name: 'landing',
+    component: LandingView,
+    meta: { title: '智能客服', layout: LAYOUT.STUDENT },
+  },
+  {
+    // 登录后的个人主页：助教、练习、学情入口与课程展示。
+    path: '/home',
     name: 'home',
     component: Home,
-    meta: { title: '首页', layout: LAYOUT.STUDENT },
+    meta: { title: '个人主页', layout: LAYOUT.STUDENT, requiresAuth: true },
   },
   {
     path: '/login',
@@ -108,10 +118,10 @@ export const learningRoutes = [
 
 /**
  * 旧路径仅做重定向，保留外部链接与书签可用。
- * /sales 已整合为全站客服悬浮窗，回到首页即可看到。
+ * /sales 已整合为全站客服悬浮窗，未登录回公开展示页，登录后回个人主页（由守卫决定）。
  */
 export const legacyRedirects = [
-  { path: '/sales', redirect: { name: 'home' } },
+  { path: '/sales', redirect: { name: 'landing' } },
   { path: '/teaching', redirect: { name: 'learning' } },
   { path: '/paper', redirect: { name: 'practice' } },
   { path: '/grading', redirect: { name: 'practice-history' } },

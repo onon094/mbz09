@@ -21,7 +21,8 @@ const currentRole = computed(() => (auth.isMockSession ? auth.roles[0] : null))
 function pick(role) {
   if (!role) {
     auth.logout()
-    router.push({ name: 'home' })
+    // 取消演示身份后回公开落地页：个人主页需要登录。
+    router.push({ name: 'landing' })
     return
   }
   auth.applyMockLogin(role)

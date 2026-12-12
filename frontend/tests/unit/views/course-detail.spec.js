@@ -20,11 +20,6 @@ async function mountAt(path) {
     routes: [
       { path: '/learning', name: 'learning', component: { template: '<div />' } },
       { path: '/learning/:courseId', name: 'learning-course', component: { template: '<div />' } },
-      {
-        path: '/learning/:courseId/:videoId',
-        name: 'video-learning',
-        component: { template: '<div />' },
-      },
     ],
   })
   await router.push(path)
@@ -39,65 +34,46 @@ async function mountAt(path) {
   return wrapper
 }
 
-describe('课程详情页', () => {
-  it('加载课程信息与章节列表', async () => {
+/**
+ * 2026-12-12 收缩后：课程详情是只读资料页。
+ * 章节、讲次列表、播放时长入口、学习进度都不再展示，
+ * 用例锁住的就是「不该出现的不要再冒出来」。
+ */
+describe('课程详情页（只读）', () => {
+  it('加载课程级信息：标题、教师、讲次与时长', async () => {
     const wrapper = await mountAt('/learning/demo-ds-01')
 
     expect(wrapper.text()).toContain('数据结构与算法 · 基础篇')
     expect(wrapper.text()).toContain('李老师')
-    expect(wrapper.text()).toContain('课程目录')
-    expect(wrapper.findAll('.chapter')).toHaveLength(3)
-  })
-
-  it('展示进度环与讲次统计', async () => {
-    const wrapper = await mountAt('/learning/demo-ds-01')
-
-    expect(wrapper.find('.progress-ring__value').text()).toBe('44%')
     expect(wrapper.text()).toContain('9 讲')
-    expect(wrapper.text()).toContain('3 章')
+    expect(wrapper.text()).toContain('课程简介')
   })
 
-  it('默认展开上次学习所在章节', async () => {
+  it('不再展示章节目录与视频列表', async () => {
     const wrapper = await mountAt('/learning/demo-ds-01')
 
-    const expanded = wrapper
-      .findAll('.chapter__head')
-      .filter((head) => head.attributes('aria-expanded') === 'true')
-    expect(expanded).toHaveLength(1)
-    expect(wrapper.text()).toContain('3-2 链表的插入与删除')
+    expect(wrapper.text()).not.toContain('课程目录')
+    expect(wrapper.text()).not.toContain('目录数据待接入')
+    expect(wrapper.findAll('.chapter')).toHaveLength(0)
+    expect(wrapper.findAll('.video')).toHaveLength(0)
   })
 
-  it('点击章节标题可折叠展开', async () => {
+  it('不再展示学习进度与时长为绪的继续学习入口', async () => {
     const wrapper = await mountAt('/learning/demo-ds-01')
 
-    const first = wrapper.findAll('.chapter__head')[0]
-    expect(first.attributes('aria-expanded')).toBe('false')
-
-    await first.trigger('click')
-    expect(first.attributes('aria-expanded')).toBe('true')
-
-    await first.trigger('click')
-    expect(first.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('.progress-ring__value').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('继续学习')
+    expect(wrapper.text()).not.toContain('回顾课程')
+    expect(wrapper.text()).not.toContain('开始学习')
   })
 
-  it('继续学习回到上次讲次', async () => {
+  it('课程资料区在平台未提供资料时给出如实空态', async () => {
     const wrapper = await mountAt('/learning/demo-ds-01')
 
-    const cta = wrapper.findAll('a').find((link) => link.text().includes('继续学习'))
-    expect(cta.attributes('href')).toBe('/learning/demo-ds-01/demo-ds-01-v05')
-  })
-
-  it('未开始的课程入口文案为「开始学习」并指向第一讲', async () => {
-    const wrapper = await mountAt('/learning/demo-py-04')
-
-    const cta = wrapper.findAll('a').find((link) => link.text().includes('开始学习'))
-    expect(cta).toBeTruthy()
-    expect(cta.attributes('href')).toBe('/learning/demo-py-04/demo-py-04-v01')
-  })
-
-  it('已完成的课程入口文案为「回顾课程」', async () => {
-    const wrapper = await mountAt('/learning/demo-math-02')
-    expect(wrapper.text()).toContain('回顾课程')
+    expect(wrapper.text()).toContain('课程资料')
+    expect(wrapper.text()).toContain('该课程暂未提供配套资料')
+    // 不放假文件占位
+    expect(wrapper.findAll('.material')).toHaveLength(0)
   })
 
   it('课程不存在或未授权时给出空态，不显示重试式的技术错误', async () => {
@@ -110,7 +86,7 @@ describe('课程详情页', () => {
     const wrapper = await mountAt('/learning/nope')
 
     expect(wrapper.text()).toContain('课程不存在或未授权')
-    expect(wrapper.text()).toContain('返回我的课程')
+    expect(wrapper.text()).toContain('返回课程列表')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
@@ -129,15 +105,54 @@ describe('课程详情页', () => {
     expect(wrapper.text()).toContain('重试')
   })
 
-  it('面包屑可回到我的课程', async () => {
+  it('面包屑可回到课程列表', async () => {
     const wrapper = await mountAt('/learning/demo-ds-01')
-    const crumb = wrapper.findAll('a').find((link) => link.text() === '我的课程')
+    const crumb = wrapper.findAll('a').find((link) => link.text() === '课程')
 
     expect(crumb.attributes('href')).toBe('/learning')
   })
 
-  it('已完成的讲次有可访问的状态说明', async () => {
-    const wrapper = await mountAt('/learning/demo-ds-01')
-    expect(wrapper.text()).toContain('已完成')
+  it('课程封面走同源代理，避免平台 OSS 防盗链 403', async () => {
+    vi.spyOn(learningApi, 'getCourse').mockResolvedValueOnce({
+      id: 'oss-1',
+      title: '带封面的课程',
+      intro: '简介',
+      cover: 'https://gjblog.oss-cn-shenzhen.aliyuncs.com/online/abc.jpg',
+      theme: 'indigo',
+      lessonCount: 3,
+      durationSeconds: 600,
+      materials: null,
+    })
+
+    const wrapper = await mountAt('/learning/oss-1')
+    const img = wrapper.find('.hero__cover')
+
+    expect(img.exists()).toBe(true)
+    expect(img.attributes('src').startsWith('/cover-proxy/online/abc.jpg')).toBe(true)
+    expect(img.attributes('src')).toContain('w_1440')
+  })
+
+  it('平台返回资料时按列表展示，缺失下载地址则标为暂不可下载', async () => {
+    vi.spyOn(learningApi, 'getCourse').mockResolvedValueOnce({
+      id: 'mat-1',
+      title: '带资料的课程',
+      intro: '简介',
+      cover: '',
+      theme: 'sky',
+      lessonCount: 2,
+      durationSeconds: 300,
+      materials: [
+        { title: '第一章讲义.pdf', type: 'PDF', url: 'https://example.com/a.pdf' },
+        { title: '实验数据.xlsx', type: 'XLSX' },
+      ],
+    })
+
+    const wrapper = await mountAt('/learning/mat-1')
+    const items = wrapper.findAll('.material')
+
+    expect(items).toHaveLength(2)
+    expect(wrapper.text()).toContain('第一章讲义.pdf')
+    expect(wrapper.text()).toContain('暂不可下载')
+    expect(wrapper.find('.empty-note').exists()).toBe(false)
   })
 })
