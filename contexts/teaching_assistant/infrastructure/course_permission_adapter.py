@@ -33,10 +33,12 @@ class MbzCoursePermissionAdapter:
         *,
         course_http: HTTPClient,
         course_api_base_url: str,
+        enforce_external_permission: bool = True,
         dev_allowed_courses: tuple[str, ...] = (),
     ) -> None:
         self._course_http = course_http
         self._base_url = course_api_base_url.rstrip("/")
+        self._enforce = enforce_external_permission
         self._dev_allowed = set(dev_allowed_courses)
 
     async def has_course_access(
@@ -46,7 +48,9 @@ class MbzCoursePermissionAdapter:
         *,
         auth_context: dict[str, Any] | None = None,
     ) -> bool:
-        if course_id in self._dev_allowed:
+        if not user_id:
+            return False
+        if not self._enforce or course_id in self._dev_allowed:
             return True
 
         external_token = (auth_context or {}).get("external_token")

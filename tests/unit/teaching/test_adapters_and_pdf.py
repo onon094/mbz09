@@ -25,24 +25,50 @@ async def test_embedding_adapter_requires_config_and_orders_vectors():
         await unconfigured.embed_query("hello")
 
     class FakeEmbeddingsAPI:
-        async def create(self, **kwargs):
-            return SimpleNamespace(
-                data=[
-                    SimpleNamespace(index=1, embedding=[0.3, 0.4]),
-                    SimpleNamespace(index=0, embedding=[0.1, 0.2]),
-                ]
-            )
+        def __init__(self):
+            self.batches: list[list[str]] = []
 
-    fake_client = SimpleNamespace(embeddings=FakeEmbeddingsAPI())
+        async def create(self, **kwargs):
+            batch = list(kwargs["input"])
+            self.batches.append(batch)
+            # 故意返回乱序 index，验证适配器按 index 重排并按批拼接
+            items = [
+                SimpleNamespace(index=idx, embedding=[float(len(batch)), float(idx)])
+                for idx in reversed(range(len(batch)))
+            ]
+            return SimpleNamespace(data=items)
+
+    fake_api = FakeEmbeddingsAPI()
+    fake_client = SimpleNamespace(embeddings=fake_api)
     adapter = OpenAICompatibleEmbeddingAdapter(
         api_key="k",
         base_url="https://emb.example/v1",
-        model="text-embedding-v3",
+        model="text-embedding-v4",
         dimensions=2,
+        batch_size=10,
         client=fake_client,
     )
-    vecs = await adapter.embed_texts(["a", "b"])
-    assert vecs == [[0.1, 0.2], [0.3, 0.4]]
+    texts = [f"chunk-{i}" for i in range(25)]
+    vecs = await adapter.embed_texts(texts)
+    assert len(vecs) == 25
+    assert [len(b) for b in fake_api.batches] == [10, 10, 5]
+    assert vecs[0] == [10.0, 0.0]
+    assert vecs[20] == [5.0, 0.0]
+    assert vecs[24] == [5.0, 4.0]
+
+    class MismatchEmbeddingsAPI:
+        async def create(self, **kwargs):
+            return SimpleNamespace(data=[SimpleNamespace(index=0, embedding=[0.1, 0.2])])
+
+    mismatch = OpenAICompatibleEmbeddingAdapter(
+        api_key="k",
+        base_url="https://emb.example/v1",
+        model="text-embedding-v4",
+        batch_size=10,
+        client=SimpleNamespace(embeddings=MismatchEmbeddingsAPI()),
+    )
+    with pytest.raises(UpstreamError, match="数量不匹配"):
+        await mismatch.embed_texts(["a", "b"])
 
 
 async def test_shared_llm_adapter_and_config_from_settings():
@@ -62,6 +88,43 @@ async def test_shared_llm_adapter_and_config_from_settings():
     cfg = TeachingConfig.from_settings(Settings(_env_file=None))
     assert cfg.collection_name == "teaching_assistant_chunks"
     assert cfg.docs_root == "uploads/teaching/docs"
+    assert cfg.enforce_external_course_permission is True
+    assert cfg.embedding_batch_size == 10
+
+
+def test_teaching_config_reads_dotenv_fallback_and_process_env_precedence(
+    tmp_path: Path, monkeypatch
+):
+    for key in (
+        "EMBEDDING_API_KEY",
+        "EMBEDDING_BASE_URL",
+        "EMBEDDING_MODEL",
+        "EMBEDDING_BATCH_SIZE",
+        "TA_ENFORCE_COURSE_PERMISSION",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    env_path = tmp_path / ".env"
+    env_path.write_text(
+        "EMBEDDING_API_KEY=sk-ws-test\n"
+        "EMBEDDING_BASE_URL=https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1\n"
+        "EMBEDDING_MODEL=text-embedding-v4\n"
+        "EMBEDDING_BATCH_SIZE=8\n"
+        "TA_ENFORCE_COURSE_PERMISSION=false\n",
+        encoding="utf-8",
+    )
+    cfg = TeachingConfig.from_settings(Settings(_env_file=env_path), env_file=env_path)
+    assert cfg.embedding_api_key == "sk-ws-test"
+    assert cfg.embedding_base_url == "https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    assert cfg.embedding_model == "text-embedding-v4"
+    assert cfg.embedding_batch_size == 8
+    assert cfg.enforce_external_course_permission is False
+
+    monkeypatch.setenv("EMBEDDING_MODEL", "text-embedding-v3")
+    monkeypatch.setenv("TA_ENFORCE_COURSE_PERMISSION", "true")
+    overridden = TeachingConfig.from_settings(Settings(_env_file=env_path), env_file=env_path)
+    assert overridden.embedding_model == "text-embedding-v3"
+    assert overridden.enforce_external_course_permission is True
 
 
 def test_pdf_converter_inserts_page_markers(tmp_path: Path):

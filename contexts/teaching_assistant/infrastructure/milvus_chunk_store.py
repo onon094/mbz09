@@ -36,6 +36,7 @@ class MilvusChunkStore:
         self._collection_name = collection_name
         self._embedding_dim = embedding_dim
         self._collection_ready = False
+        self._collection_loaded = False
 
     def _ensure_collection_sync(self, client, dim: int) -> None:
         if self._collection_ready:
@@ -71,6 +72,19 @@ class MilvusChunkStore:
             index_params=index_params,
         )
         self._collection_ready = True
+        self._collection_loaded = True
+
+    def _ensure_loaded_sync(self, client) -> None:
+        if self._collection_loaded:
+            return
+        if hasattr(client, "get_load_state") and hasattr(client, "load_collection"):
+            state_info = client.get_load_state(self._collection_name)
+            state_name = str(state_info.get("state", "") if isinstance(state_info, dict) else "").lower()
+            if state_name != "loaded":
+                client.load_collection(self._collection_name)
+        elif hasattr(client, "load_collection"):
+            client.load_collection(self._collection_name)
+        self._collection_loaded = True
 
     def _upsert_sync(
         self,
@@ -133,6 +147,7 @@ class MilvusChunkStore:
     ) -> list[RetrievedChunk]:
         if not published_versions or not client.has_collection(self._collection_name):
             return []
+        self._ensure_loaded_sync(client)
         expr = _build_version_filter(course_id, published_versions)
         output_fields = [
             "chunk_id",

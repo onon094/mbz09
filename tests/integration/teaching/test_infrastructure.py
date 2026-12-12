@@ -5,6 +5,7 @@ import httpx
 import pytest
 from sqlalchemy.pool import StaticPool
 
+from contexts.teaching_assistant.application.kb_service import KnowledgeBaseService, RebuildTarget
 from contexts.teaching_assistant.domain.models import (
     CachedAnswer,
     DocumentChunk,
@@ -27,10 +28,12 @@ from contexts.teaching_assistant.infrastructure.rerank_adapter import HttpRerank
 from shared.common.exception.errors import ForbiddenError
 from shared.common.util.data import utc_now
 from shared.infrastructure.cache.store import RedisCacheAdapter
+from shared.infrastructure.config.settings import Settings
 from shared.infrastructure.conversation import ConversationStore
 from shared.infrastructure.db import Base, transaction
 from shared.infrastructure.db.models import SysUser
 from shared.infrastructure.http.client import HTTPClient
+from shared.infrastructure.vectorstore.client import MilvusConnection
 
 
 @pytest.fixture
@@ -216,11 +219,29 @@ async def test_http_rerank_and_course_permission_fail_closed():
         perm = MbzCoursePermissionAdapter(
             course_http=http_client,
             course_api_base_url="https://www.mbz-edu.cn",
+            enforce_external_permission=True,
         )
         assert await perm.has_course_access("u1", "c-100", auth_context={"external_token": "ok-token"}) is True
         assert await perm.has_course_access("u1", "c-999", auth_context={"external_token": "ok-token"}) is False
         with pytest.raises(ForbiddenError):
             await perm.has_course_access("u1", "c-100", auth_context=None)
+
+        # 默认严格 Fail-Closed：不传 external_token 时拒绝访问
+        default_perm = MbzCoursePermissionAdapter(
+            course_http=http_client,
+            course_api_base_url="https://www.mbz-edu.cn",
+        )
+        with pytest.raises(ForbiddenError):
+            await default_perm.has_course_access("u1", "c-100", auth_context=None)
+
+        # 未开启外部课程权限校验时，已登录用户默认放行
+        open_perm = MbzCoursePermissionAdapter(
+            course_http=http_client,
+            course_api_base_url="",
+            enforce_external_permission=False,
+        )
+        assert await open_perm.has_course_access("u1", "c-999") is True
+        assert await open_perm.has_course_access("", "c-999") is False
 
 
 async def test_milvus_chunk_store_with_fake_connection():
@@ -256,3 +277,101 @@ async def test_milvus_chunk_store_with_fake_connection():
     assert hits[0].vector_score == pytest.approx(0.87)
     assert hits[0].chunk.heading_path == ("第1章",)
     assert hits[0].chunk.page_number == 3
+
+
+async def test_kb_rebuild_hash_update_skip_and_failure_version_recovery(
+    isolate_process_environ, tmp_path: Path, sqlite_session_factory
+):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    md_path = docs_dir / "guide.md"
+    md_path.write_text("<!-- page: 1 -->\n# 第一版\n第一版正文内容。", encoding="utf-8")
+
+    class ToggleEmbedding:
+        def __init__(self):
+            self.fail = False
+
+        async def embed_texts(self, texts):
+            if self.fail:
+                raise RuntimeError("emb down")
+            return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
+
+        async def embed_query(self, text):
+            return [1.0, 0.0, 0.0, 0.0]
+
+    repo = SqlDocumentRepository(sqlite_session_factory)
+    loader = LocalMarkdownContentStore(docs_dir)
+    emb = ToggleEmbedding()
+    conn = MilvusConnection(Settings(_env_file=None, milvus_uri=str(tmp_path / "vec.db")))
+    vs = MilvusChunkStore(conn, collection_name="teaching_assistant_chunks", embedding_dim=4)
+    kb = KnowledgeBaseService(
+        document_repo=repo,
+        document_content=loader,
+        embedding=emb,
+        vector_store=vs,
+    )
+    try:
+        res1 = await kb.rebuild([RebuildTarget(course_id="c1", title="指南", file_path="guide.md")])
+        assert res1["processed"] == 1
+
+        md_path.write_text("<!-- page: 1 -->\n# 第二版\n第二版更新内容。", encoding="utf-8")
+        res2 = await kb.rebuild([RebuildTarget(course_id="c1", title="指南v2", file_path="guide.md")])
+        assert res2["processed"] == 1
+        ready_docs = await repo.list_ready_by_course("c1")
+        assert ready_docs[0].version == 2
+        assert ready_docs[0].title == "指南v2"
+
+        res3 = await kb.rebuild([RebuildTarget(course_id="c1", title="指南v2", file_path="guide.md")])
+        assert res3["skipped"] == 1
+
+        md_path.write_text("<!-- page: 1 -->\n# 第三版\n第三版内容。", encoding="utf-8")
+        emb.fail = True
+        res4 = await kb.rebuild([RebuildTarget(course_id="c1", title="指南v3", file_path="guide.md")])
+        assert res4["failed"] == 1
+        failed_status = await kb.get_status(course_id="c1")
+        assert failed_status["failed_documents"] == 1
+        assert failed_status["total_chunks"] > 0
+        still_ready = await repo.list_ready_by_course("c1")
+        assert still_ready[0].version == 2
+        hits_v2 = await vs.search(
+            [1.0, 0.0, 0.0, 0.0],
+            course_id="c1",
+            published_versions={still_ready[0].document_id: 2},
+            top_k=5,
+        )
+        assert len(hits_v2) == 1
+        assert "第二版更新内容" in hits_v2[0].chunk.content
+
+        emb.fail = False
+        res5 = await kb.rebuild([RebuildTarget(course_id="c1", title="指南v3", file_path="guide.md")])
+        assert res5["processed"] == 1
+        final_ready = await repo.list_ready_by_course("c1")
+        assert final_ready[0].version == 3
+        hits_v3 = await vs.search(
+            [1.0, 0.0, 0.0, 0.0],
+            course_id="c1",
+            published_versions={final_ready[0].document_id: 3},
+            top_k=5,
+        )
+        assert len(hits_v3) == 1
+        assert "第三版内容" in hits_v3[0].chunk.content
+
+        # 关闭后新建连接重新打开持久化 vec.db，检索前应自动 load_collection（防止 code=101 released 报错）
+        await conn.aclose()
+        reopened_conn = MilvusConnection(Settings(_env_file=None, milvus_uri=str(tmp_path / "vec.db")))
+        try:
+            reopened_vs = MilvusChunkStore(
+                reopened_conn, collection_name="teaching_assistant_chunks", embedding_dim=4
+            )
+            reopened_hits = await reopened_vs.search(
+                [1.0, 0.0, 0.0, 0.0],
+                course_id="c1",
+                published_versions={final_ready[0].document_id: 3},
+                top_k=5,
+            )
+            assert len(reopened_hits) == 1
+            assert "第三版内容" in reopened_hits[0].chunk.content
+        finally:
+            await reopened_conn.aclose()
+    finally:
+        await conn.aclose()

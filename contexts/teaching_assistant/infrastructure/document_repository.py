@@ -112,6 +112,8 @@ class SqlDocumentRepository:
         *,
         version: int,
         chunk_count: int,
+        file_hash: str | None = None,
+        title: str | None = None,
     ) -> DocumentRecord:
         async with self._session_factory() as session, transaction(session):
             row = await session.get(KnowledgeDocument, document_id)
@@ -120,6 +122,10 @@ class SqlDocumentRepository:
             row.status = "ready"
             row.version = version
             row.chunk_count = chunk_count
+            if file_hash is not None:
+                row.file_hash = file_hash
+            if title is not None:
+                row.title = title
             row.indexed_at = utc_now()
             row.error_message = None
             await session.flush()

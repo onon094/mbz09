@@ -16,6 +16,7 @@ class OpenAICompatibleEmbeddingAdapter:
         model: str,
         dimensions: int | None = None,
         timeout: float = 30.0,
+        batch_size: int = 10,
         client: AsyncOpenAI | None = None,
     ) -> None:
         self._api_key = api_key
@@ -23,6 +24,7 @@ class OpenAICompatibleEmbeddingAdapter:
         self._model = model
         self._dimensions = dimensions
         self._timeout = timeout
+        self._batch_size = max(1, batch_size)
         self._client = client
 
     def _get_client(self) -> AsyncOpenAI:
@@ -42,15 +44,21 @@ class OpenAICompatibleEmbeddingAdapter:
         if not texts:
             return []
         client = self._get_client()
-        kwargs: dict[str, object] = {"model": self._model, "input": texts}
-        if self._dimensions and self._dimensions > 0:
-            kwargs["dimensions"] = self._dimensions
-        try:
-            resp = await client.embeddings.create(**kwargs)
-        except Exception as exc:
-            raise UpstreamError("Embedding 服务调用失败") from exc
-        ordered = sorted(resp.data, key=lambda item: item.index)
-        return [list(item.embedding) for item in ordered]
+        all_vectors: list[list[float]] = []
+        for start in range(0, len(texts), self._batch_size):
+            batch = texts[start : start + self._batch_size]
+            kwargs: dict[str, object] = {"model": self._model, "input": batch}
+            if self._dimensions and self._dimensions > 0:
+                kwargs["dimensions"] = self._dimensions
+            try:
+                resp = await client.embeddings.create(**kwargs)
+            except Exception as exc:
+                raise UpstreamError("Embedding 服务调用失败") from exc
+            ordered = sorted(resp.data, key=lambda item: item.index)
+            if len(ordered) != len(batch):
+                raise UpstreamError("Embedding 返回向量数量不匹配")
+            all_vectors.extend(list(item.embedding) for item in ordered)
+        return all_vectors
 
     async def embed_query(self, text: str) -> list[float]:
         vectors = await self.embed_texts([text])

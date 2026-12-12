@@ -11,11 +11,13 @@ from contexts.teaching_assistant.application.conversation_service import Convers
 from contexts.teaching_assistant.application.document_service import DocumentService
 from contexts.teaching_assistant.application.kb_service import KnowledgeBaseService, RebuildTarget
 from contexts.teaching_assistant.interface.dependencies import (
+    enforce_ask_rate_limit,
     extract_auth_context,
     get_ask_service,
     get_conversation_service,
     get_document_service,
     get_kb_service,
+    require_kb_admin,
 )
 from contexts.teaching_assistant.interface.schemas import (
     AskRequest,
@@ -46,6 +48,7 @@ async def ask_question(
     request: Request,
     principal: Annotated[object, Depends(get_current_user)],
     service: Annotated[AskService, Depends(get_ask_service)],
+    _: Annotated[None, Depends(enforce_ask_rate_limit)],
 ) -> AskResponse:
     result = await service.ask(
         user_id=principal.user_id,
@@ -71,6 +74,7 @@ async def ask_question_stream(
     request: Request,
     principal: Annotated[object, Depends(get_current_user)],
     service: Annotated[AskService, Depends(get_ask_service)],
+    _: Annotated[None, Depends(enforce_ask_rate_limit)],
 ) -> StreamingResponse:
     if not payload.question.strip():
         raise ValidationError("问题不能为空")
@@ -186,7 +190,7 @@ async def submit_feedback(
     operation_id="teaching_kb_status",
 )
 async def get_kb_status(
-    principal: Annotated[object, Depends(get_current_user)],
+    principal: Annotated[object, Depends(require_kb_admin)],
     service: Annotated[KnowledgeBaseService, Depends(get_kb_service)],
     course_id: str | None = Query(default=None),
 ) -> KbStatusResponse:
@@ -201,7 +205,7 @@ async def get_kb_status(
     operation_id="teaching_kb_rebuild",
 )
 async def rebuild_kb(
-    principal: Annotated[object, Depends(get_current_user)],
+    principal: Annotated[object, Depends(require_kb_admin)],
     service: Annotated[KnowledgeBaseService, Depends(get_kb_service)],
     payload: KbRebuildRequest | None = None,
 ) -> KbRebuildResponse:

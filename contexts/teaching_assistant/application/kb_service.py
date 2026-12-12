@@ -1,6 +1,7 @@
 """知识库状态查询与课件切块向量化重建编排。"""
 
 import asyncio
+import contextlib
 import hashlib
 from dataclasses import dataclass
 from typing import Any
@@ -55,7 +56,7 @@ class KnowledgeBaseService:
         for doc in docs:
             if doc.status in counts:
                 counts[doc.status] += 1
-            if doc.status == "ready":
+            if doc.chunk_count > 0 and (doc.status == "ready" or doc.indexed_at is not None):
                 total_chunks += doc.chunk_count
             items.append(
                 {
@@ -122,17 +123,23 @@ class KnowledgeBaseService:
                         file_type=target.file_type,
                         file_hash=file_hash,
                     )
-                    if not force and doc.status == "ready" and doc.file_hash == file_hash and doc.chunk_count > 0:
+                    if (
+                        not force
+                        and doc.status == "ready"
+                        and doc.file_hash == file_hash
+                        and doc.chunk_count > 0
+                    ):
                         skipped += 1
                         continue
 
-                    next_version = doc.version + 1 if doc.status == "ready" else doc.version
+                    has_published = doc.indexed_at is not None and doc.chunk_count > 0
+                    next_version = doc.version + 1 if has_published else doc.version
                     await self._document_repo.mark_indexing(doc.document_id)
 
                     chunks = split_markdown_to_chunks(
                         content_md,
                         document_id=doc.document_id,
-                        document_title=doc.title,
+                        document_title=target.title,
                         document_version=next_version,
                         course_id=doc.course_id,
                         max_chars=self._max_chunk_chars,
@@ -151,7 +158,14 @@ class KnowledgeBaseService:
                         doc.document_id,
                         version=next_version,
                         chunk_count=len(chunks),
+                        file_hash=file_hash,
+                        title=target.title,
                     )
+                    if has_published and next_version != doc.version:
+                        with contextlib.suppress(Exception):
+                            await self._vector_store.delete_document_version(
+                                doc.document_id, doc.version
+                            )
                     processed += 1
                     total_chunks += len(chunks)
                 except Exception as exc:

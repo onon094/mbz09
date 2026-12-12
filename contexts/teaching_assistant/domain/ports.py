@@ -145,6 +145,8 @@ class DocumentRepositoryPort(Protocol):
         *,
         version: int,
         chunk_count: int,
+        file_hash: str | None = None,
+        title: str | None = None,
     ) -> DocumentRecord: ...
 
     async def mark_failed(self, document_id: str, *, error_message: str) -> None: ...

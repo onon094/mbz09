@@ -155,7 +155,7 @@ class FakeDocRepo:
         doc = self.docs[document_id]
         self.docs[document_id] = DocumentRecord(**{**doc.__dict__, "status": "indexing", "error_message": None})
 
-    async def mark_ready(self, document_id, *, version, chunk_count):
+    async def mark_ready(self, document_id, *, version, chunk_count, file_hash=None, title=None):
         doc = self.docs[document_id]
         self.docs[document_id] = DocumentRecord(
             **{
@@ -163,6 +163,8 @@ class FakeDocRepo:
                 "status": "ready",
                 "version": version,
                 "chunk_count": chunk_count,
+                "file_hash": file_hash if file_hash is not None else doc.file_hash,
+                "title": title if title is not None else doc.title,
                 "indexed_at": datetime.now(timezone.utc),
             }
         )
