@@ -20,7 +20,7 @@ from shared.infrastructure.db.models import ConversationMessage, SysUser
 
 @dataclass(frozen=True)
 class ConversationIdentity:
-    """仅由服务端认证结果构造，不直接接受前端自报 user_id/visitor_id。"""
+    """登录身份由服务端认证构造；sales匿名访客按公共依赖的授权例外建立。"""
 
     user_id: str | None = None
     visitor_id: str | None = None
@@ -98,8 +98,11 @@ class ConversationStore:
         conversation_id=None,
         course_id=None,
         source_refs=None,
+        answer_type=None,
     ):
         self._source(source)
+        if answer_type is not None and answer_type not in {"grounded", "not_found", "degraded"}:
+            raise ValidationError("answer_type 无效")
         if (
             not isinstance(role, str)
             or role not in {"user", "assistant"}
@@ -135,6 +138,7 @@ class ConversationStore:
                         message=message,
                         course_id=course_id,
                         source_refs=source_refs,
+                        answer_type=answer_type,
                         sequence_no=(sequence or 0) + 1,
                     )
                     session.add(item)

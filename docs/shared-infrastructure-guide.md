@@ -1,3 +1,5 @@
+> 当前实现以[公共协同实现报告](公共协同实现报告.md)和[数据库v0.6](数据库设计_v0.6.md)为准。下文保留原基础用法；首轮“候选/未实现”说明已由本轮代码更新取代。
+
 # Shared 公共设施接入指南
 
 > 2026-12-12首轮协同补充：[R2接入](shared-agent-integration-v2.md) · [冲突协调](adr/20261212-shared-round1-reconciliation.md)。本指南现行import/签名未改变，以下候选能力未在本轮实现。
@@ -54,7 +56,7 @@ from shared.infrastructure.db.models import (
 | teaching.py | KnowledgeDocument |
 | conversation.py | ConversationMessage |
 
-字段唯一来源是 [v0.5 数据字典](数据库设计_v0.5.md) 和 [调用说明](数据表调用说明_v0.5.md)，[发布入口](database-contract.md)。全部十表 89 列已按原文实现。UUID 为完整 36 字符；外部课程/视频标识为 String(128)，不创建本地课程外键；Decimal 用 Numeric(8,2)；JSON 列表默认工厂独立；复合主键/唯一约束与索引显式定义。
+字段唯一来源是 [v0.5 数据字典](数据库设计_v0.5.md) 和 [调用说明](数据表调用说明_v0.5.md)，[发布入口](database-contract.md)。全部11表98列已按原文实现。UUID 为完整 36 字符；外部课程/视频标识为 String(128)，不创建本地课程外键；Decimal 用 Numeric(8,2)；JSON 列表默认工厂独立；复合主键/唯一约束与索引显式定义。
 
 时间字段通过 UTCDateTime 类型在数据库保存无时区 UTC，在 ORM 读出时补 UTC 时区。写入必须为 timezone-aware datetime；不要直接传 datetime.now()。created_at/updated_at 等默认值由 ORM 在 INSERT/UPDATE 时生成，原生 SQL 必须自行填写必要字段；未擅自增加 server_default。
 

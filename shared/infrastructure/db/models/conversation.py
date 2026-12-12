@@ -28,6 +28,7 @@ class ConversationMessage(Base):
     role = mapped_column(String(20), nullable=False)
     message = mapped_column(Text, nullable=False)
     course_id = mapped_column(String(128), nullable=True)
+    answer_type = mapped_column(String(20), nullable=True)
     source_refs = mapped_column(JSON(none_as_null=True), nullable=True)
     sequence_no = mapped_column(Integer, nullable=False)
     create_time = mapped_column(UTCDateTime(), nullable=False, default=utc_now)

@@ -71,6 +71,8 @@ _SENSITIVE = {
     "secret",
     "jwt_secret_key",
     "llm_api_key",
+    "embedding_api_key",
+    "rerank_api_key",
     "database_url",
     "redis_url",
     "milvus_token",

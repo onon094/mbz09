@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Request, Response
 
 from shared.infrastructure.cache.store import create_cache
 from shared.infrastructure.memory.factory import create_memory
@@ -69,14 +69,56 @@ def get_vectorstore(request: Request):
     return request.app.state.vectorstore
 
 
-async def get_current_identity(request: Request, db: Annotated[object, Depends(get_db)]):
-    """仅信任已验签的身份；不从 body/query 中接受 user_id 或 visitor_id。"""
+async def get_current_identity(
+    request: Request, response: Response, db: Annotated[object, Depends(get_db)]
+):
+    """登录用户严格验签；sales匿名例外只接受UUID访客标识，不接受自报user_id。"""
     from shared.common.exception.errors import AuthenticationError
     from shared.infrastructure.db.models import SysUser
     from shared.infrastructure.security.identity import identity_from_token
 
     authorization = request.headers.get("Authorization", "")
     scheme, _, token = authorization.partition(" ")
+    if (
+        not authorization
+        and request.app.state.settings.anonymous_sales_enabled
+        and (
+            request.url.path == request.app.state.settings.api_prefix + "/sales"
+            or request.url.path.startswith(request.app.state.settings.api_prefix + "/sales/")
+        )
+    ):
+        from shared.common.exception.errors import RateLimitError, ValidationError
+        from shared.common.util.ids import new_uuid
+        from shared.infrastructure.conversation import ConversationIdentity
+
+        cache = request.app.state.cache
+        peer = request.client.host if request.client else "unknown"
+        key = "anonymous:" + peer
+        count = await cache.increment(key)
+        if count == 1:
+            await cache.expire(key, 60)
+        if count > request.app.state.settings.anonymous_rate_limit:
+            raise RateLimitError()
+        visitor = (
+            request.headers.get("X-Visitor-Id")
+            or request.cookies.get("mbz_visitor_id")
+            or new_uuid()
+        )
+        try:
+            identity = ConversationIdentity(visitor_id=visitor)
+        except ValidationError as exc:
+            raise AuthenticationError("访客标识无效") from exc
+        request.state.anonymous_visitor_id = identity.visitor_id
+        response.set_cookie(
+            "mbz_visitor_id",
+            identity.visitor_id,
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="lax",
+            max_age=86400,
+        )
+        response.headers["X-Visitor-Id"] = identity.visitor_id
+        return identity
     if scheme.lower() != "bearer" or not token:
         raise AuthenticationError()
     try:
