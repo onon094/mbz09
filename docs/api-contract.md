@@ -1,3 +1,5 @@
+> 本轮代码更新：游客sales免Token例外已授权；/auth/login、/auth/me、/auth/logout、/auth/visitor与草稿GET/PUT已经实现。详细调用、状态和实测结果见[公共协同实现报告](公共协同实现报告.md)。下文历史候选不能覆盖本次实际接口。
+
 # API 契约
 
 > 2026-12-12 文档协调更新：本分支公共骨架仍只有健康检查。首轮模块开发在各自分支；接口“建议/待实现”不等于已冻结或可调用。第二轮状态见本文第7节与 [Agent接入说明](shared-agent-integration-v2.md)。

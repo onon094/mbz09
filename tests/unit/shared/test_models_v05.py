@@ -1,4 +1,4 @@
-"""直接从用户 v0.5 数据字典读取列约束，防止 ORM 私自增减字段。"""
+"""直接从用户 v0.6 数据字典读取列约束，防止 ORM 私自增减字段。"""
 
 import re
 from pathlib import Path
@@ -12,7 +12,7 @@ from shared.infrastructure.db.types import UTCDateTime
 
 
 def dictionary():
-    text = Path("docs/数据库设计_v0.5.md").read_text(encoding="utf-8")
+    text = Path("docs/数据库设计_v0.6.md").read_text(encoding="utf-8")
     result = {}
     for name, body in re.findall(r"#### (\w+) —[^\n]*\n(.*?)(?=\n###|\n## |\Z)", text, re.S):
         fields = {}
@@ -23,11 +23,11 @@ def dictionary():
     return result
 
 
-def test_all_89_columns_match_dictionary():
+def test_all_98_columns_match_dictionary():
     expected = dictionary()
-    assert len(expected) == 10
+    assert len(expected) == 11
     assert set(Base.metadata.tables) == set(expected)
-    assert sum(len(t.columns) for t in Base.metadata.tables.values()) == 89
+    assert sum(len(t.columns) for t in Base.metadata.tables.values()) == 98
     for name, fields in expected.items():
         table = Base.metadata.tables[name]
         assert set(table.columns.keys()) == set(fields), name
@@ -102,8 +102,9 @@ def test_mysql_ddl_and_unique_indexes():
     ]
 
 
-def test_required_indexes_exactly_match_v05():
+def test_required_indexes_exactly_match_v06():
     expected = {
+        "operation_log": {("operator_id", "created_at"), ("target_type", "target_id")},
         "practice_session": {("student_id", "session_type", "started_at")},
         "crm_lead": {("status", "created_at"), ("sales_user_id", "last_follow_up_at")},
         "knowledge_document": {("course_id", "status"), ("course_id", "file_hash")},

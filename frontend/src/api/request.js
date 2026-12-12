@@ -3,6 +3,7 @@ import axios from 'axios'
 const request = axios.create({
   baseURL: import.meta.env.VITE_API_BASE || '/api/v1',
   timeout: 60000,
+  withCredentials: true, // 免Token客服复用服务端访客Cookie
 })
 
 // 统一注入 token
