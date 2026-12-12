@@ -5,7 +5,12 @@ from shared.infrastructure.conversation import ConversationIdentity, Conversatio
 
 
 class ConversationRepository:
-    """包装公共 ConversationStore，固定 source=sales。身份在构造时注入。"""
+    """包装公共 ConversationStore，固定 source=sales。身份在构造时注入。
+
+    身份来自公共 get_current_identity：
+    - 登录用户：验签 Bearer Token；
+    - sales 匿名访客：免 Token，用 X-Visitor-Id 头或 Cookie 生成的访客标识。
+    """
 
     def __init__(self, conversation_store: ConversationStore, identity: ConversationIdentity) -> None:
         self._store = conversation_store
@@ -22,13 +27,34 @@ class ConversationRepository:
         )
 
     async def list_user_messages(self, conversation_id: str) -> list[str]:
-        """取这个会话里用户说过的所有话（role=user），用于“状态失忆时恢复”。"""
+        """取这个会话里用户说过的所有话（role=user），用于“状态失忆时恢复”。
+
+        分页读完整个会话：公共 ConversationStore 单次最多返回 100 条，
+        所以用“最后一条的序号”当游标，一页一页往后读，直到读完为止。
+
+        为什么要读完：会话超过 50 条消息时，以前只读最早 50 条，
+        用户更早做的方向选择会被丢掉，恢复出的状态就不对了。
+        """
+        user_messages: list[str] = []
+        after_sequence = 0  # 从序号 1 开始往后读（after_sequence 是“大于这个序号”）
         try:
-            messages = await self._store.list_messages(
-                identity=self._identity,
-                source="sales",
-                conversation_id=conversation_id,
-            )
+            while True:
+                batch = await self._store.list_messages(
+                    identity=self._identity,
+                    source="sales",
+                    conversation_id=conversation_id,
+                    limit=100,            # 一次最多读 100 条
+                    after_sequence=after_sequence,
+                )
+                if not batch:
+                    break  # 没有更多消息了
+                for item in batch:
+                    if item.role == "user":
+                        user_messages.append(item.message)
+                # 用这一批最后一条的序号当游标，下次从它后面继续读
+                after_sequence = batch[-1].sequence_no
+                if len(batch) < 100:
+                    break  # 这一批不满 100 条，说明已经是最后一批了
         except NotFoundError:
             return []  # 会话还没有任何消息，返回空
-        return [item.message for item in messages if item.role == "user"]
+        return user_messages

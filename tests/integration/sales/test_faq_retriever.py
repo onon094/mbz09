@@ -22,3 +22,12 @@ def test_search_returns_empty_for_unrelated():
     """完全不相关的问题，命中为空（低于阈值）。"""
     retriever = LocalFaqRetriever()
     assert retriever.search("我想买一台电脑", top_k=3) == []
+
+
+def test_search_package_job_not_confused_with_postgraduate():
+    """"包就业吗"应命中"就业前景"那条，而不是"考研还是就业"（Bug 11）。"""
+    retriever = LocalFaqRetriever()
+    results = retriever.search("包就业吗", top_k=3)
+    assert results
+    assert "就业前景" in results[0].question
+    assert not any("考研" in entry.question for entry in results)

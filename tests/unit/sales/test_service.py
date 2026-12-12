@@ -326,3 +326,163 @@ async def test_lead_form_reply_has_no_suffix(fakes):
 
     assert reply.form is not None
     assert "如果想要深入了解课程，请留下联系方式" not in reply.reply
+
+
+class RaisingLeadRepository:
+    """会抛异常的假线索仓储，测“落库失败给友好提示”。"""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def save(self, lead):
+        self.calls += 1
+        raise RuntimeError("db down")
+
+
+async def test_lead_capture_save_failure_returns_friendly_reply(fakes):
+    """线索落库失败时，返回友好提示，不崩溃（会话不阻塞）。"""
+    fakes["lead"] = RaisingLeadRepository()
+    service = build_service(fakes, classify=lambda m: "lead_capture")
+
+    reply = await service.chat("我手机号 13812345678", "conv-1")
+
+    assert reply.lead_saved is False
+    assert "保存失败" in reply.reply
+    assert reply.form is not None
+
+
+async def test_switch_direction_after_both_selected(fakes):
+    """一级、二级都选完后，仍能换方向或换岗位（Bug 2）。"""
+    fakes["course"].level1 = [
+        Category(id="be", name="后端开发"),
+        Category(id="fe", name="前端开发"),
+    ]
+    fakes["course"].level2_map = {
+        "be": [
+            Category(id="be_java", name="Java 后端工程师"),
+            Category(id="be_javaee", name="JavaEE"),
+        ],
+        "fe": [Category(id="fe_web", name="Web 前端工程师")],
+    }
+    service = build_service(fakes)
+
+    # 先选完一级 + 二级
+    await service.chat("后端开发", "conv-1")
+    await service.chat("Java 后端工程师", "conv-1")
+
+    # 换一级方向
+    reply = await service.chat("前端开发", "conv-1")
+    assert reply.state["level1_id"] == "fe"
+    assert reply.state["level2_id"] is None
+
+    # 换回后端，再换岗位（同一方向）
+    await service.chat("后端开发", "conv-1")
+    reply = await service.chat("JavaEE", "conv-1")
+    assert reply.state["level1_id"] == "be"
+    assert reply.state["level2_id"] == "be_javaee"
+
+
+async def test_special_bie_not_false_positive(fakes):
+    """"特别"里的"别"不是否定词，方向应正常选中（Bug 3）。"""
+    service = build_service(fakes)
+    reply = await service.chat("我特别想学后端开发", "conv-1")
+    assert reply.state["level1_id"] == "be"
+
+
+async def test_match_category_case_insensitive(fakes):
+    """分类名大小写不一致也能匹配，如 JavaScript vs javascript（Bug 6）。"""
+    fakes["course"].level2_map = {"be": [Category(id="be_js", name="JavaScript")]}
+    service = build_service(fakes)
+    await service.chat("后端开发", "conv-1")
+    reply = await service.chat("javascript", "conv-1")
+    assert reply.state["level2_id"] == "be_js"
+
+
+async def test_contact_saved_when_intent_is_not_lead_capture(fakes):
+    """主要意图不是留资时，话里带的手机号也要入库（Bug 7）。"""
+    service = build_service(fakes, classify=lambda m: "direction_guide")
+    reply = await service.chat("我想学后端开发，我电话13812345678", "conv-1")
+    assert reply.lead_saved is True
+    assert len(fakes["lead"].saved) == 1
+
+
+class RaisingVipReport:
+    """会抛异常的假 VIP 上报，测“上报失败不算保存失败”。"""
+
+    async def report(self, lead):
+        raise RuntimeError("vip down")
+
+
+async def test_vip_failure_still_counts_saved_and_no_duplicate(fakes):
+    """VIP 上报失败时线索已入库，按成功回复，且不重复入库（Bug 8）。"""
+    fakes["vip"] = RaisingVipReport()
+    service = build_service(fakes, classify=lambda m: "lead_capture")
+
+    reply = await service.chat("我手机号 13812345678", "conv-1")
+    assert reply.lead_saved is True
+    assert "保存失败" not in reply.reply
+    assert len(fakes["lead"].saved) == 1
+
+    # 再发一次同样的手机号 -> 去重，不再入库
+    await service.chat("我手机号 13812345678", "conv-1")
+    assert len(fakes["lead"].saved) == 1
+
+
+async def test_recover_state_skips_questions(fakes):
+    """恢复状态时，疑问句不会被当成已选方向（Bug 5）。"""
+    fakes["conversation"].history = ["后端开发好学吗？"]
+    service = build_service(fakes, classify=lambda m: "course_intro")
+
+    reply = await service.chat("有什么课", "conv-1")
+
+    assert reply.state["level1_id"] is None
+
+
+class BlankReplyLLM:
+    """意图识别正常，但生成回复时返回空白（只有空格）。"""
+
+    async def __call__(self, messages, temperature=None):
+        system = messages[0]["content"] if messages else ""
+        if "意图识别" in system:
+            return "course_intro"
+        return "   "
+
+
+async def test_blank_reply_uses_fallback(fakes):
+    """LLM 生成回复为空白时，用课程名兜底，不返回空（Bug 9）。"""
+    service = build_service(fakes, classify=lambda m: "course_intro")
+    service.llm = BlankReplyLLM()
+    await fakes["state"].set("sales:state:conv-1", {"level1_id": "be", "level2_id": "be_java"})
+
+    reply = await service.chat("有什么课", "conv-1")
+
+    assert reply.reply.strip()
+    assert "Java 后端工程师" in reply.reply  # 课程名兜底
+
+
+class CapturingLLM:
+    """记录“生成话术”时收到的提示词，方便断言简介有没有传给大模型。"""
+
+    def __init__(self, classify):
+        self._classify = classify
+        self.last_user_content = None
+
+    async def __call__(self, messages, temperature=None):
+        system = messages[0]["content"] if messages else ""
+        if "意图识别" in system:
+            return self._classify(messages[-1]["content"])
+        self.last_user_content = messages[-1]["content"]
+        return "这是推荐话术"
+
+
+async def test_course_pitch_includes_intro(fakes):
+    """课程推荐话术会把课程简介交给大模型（Bug 10）。"""
+    service = build_service(fakes, classify=lambda m: "course_intro")
+    service.llm = CapturingLLM(classify=lambda m: "course_intro")
+    await fakes["state"].set("sales:state:conv-1", {"level1_id": "be", "level2_id": "be_java"})
+
+    await service.chat("有什么课", "conv-1")
+
+    # 课程 intro 是 "Java 全栈课程"，应该出现在交给大模型的提示词里
+    assert service.llm.last_user_content is not None
+    assert "Java 全栈课程" in service.llm.last_user_content

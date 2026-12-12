@@ -48,3 +48,20 @@ async def test_list_user_messages_unknown_conversation(sales_session_factory):
     repo = ConversationRepository(store, identity)
 
     assert await repo.list_user_messages(str(uuid4())) == []
+
+
+async def test_list_user_messages_reads_beyond_50(sales_session_factory):
+    """超过 50 条消息时，也能分页全部读回来（Bug 4：以前只读最早 50 条）。"""
+    identity = ConversationIdentity(visitor_id=str(uuid4()))
+    store = ConversationStore(sales_session_factory)
+    repo = ConversationRepository(store, identity)
+
+    conversation_id = str(uuid4())
+    # 一口气写 55 条用户消息（超过公共存储默认的 50 条上限）
+    for i in range(55):
+        await repo.append_message(role="user", message=f"第{i}句", conversation_id=conversation_id)
+
+    messages = await repo.list_user_messages(conversation_id)
+    assert len(messages) == 55
+    assert messages[0] == "第0句"
+    assert messages[-1] == "第54句"
