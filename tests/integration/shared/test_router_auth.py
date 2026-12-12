@@ -29,7 +29,13 @@ def test_all_empty_routers_registered_once_and_module_app():
         "/analytics",
         "/admin",
     ]
-    assert all(not r.routes for r in BUSINESS_ROUTERS.values())
+    operations = [
+        (route.path, method)
+        for route in app.routes
+        if hasattr(route, "methods")
+        for method in route.methods
+    ]
+    assert len(operations) == len(set(operations))
     assert app.openapi()
     for name, router in BUSINESS_ROUTERS.items():
         test = FastAPI()

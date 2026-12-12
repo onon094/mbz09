@@ -10,3 +10,5 @@ export const healthApi = {
 }
 
 export default request
+
+export { sharedAuth } from './shared-auth'
