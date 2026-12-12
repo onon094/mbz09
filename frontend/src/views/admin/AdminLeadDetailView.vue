@@ -194,7 +194,7 @@ function conversationLink() {
       </section>
 
       <p v-else class="state state--inline">
-        当前账号没有跟进权限（需要 lead:write），仅可查看。
+        当前账号没有跟进权限（需要 admin:lead:follow），仅可查看。
       </p>
 
       <p v-if="lead.last_follow_up_at" class="foot">

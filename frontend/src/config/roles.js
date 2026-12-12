@@ -21,21 +21,28 @@ export const ROLE_LABELS = {
   [ROLE.ADMIN]: '管理员',
 }
 
+/**
+ * 线索与会话三项**必须**与后端一致，否则后端 403、前端却把按钮画出来：
+ * 依据 `scripts/seed_rbac.py` 的 PERMISSIONS 与需求文档 §162 的约定。
+ * 其余码暂无后端对应实现，属前端展示层占位，后端落地时再对齐。
+ */
 export const PERMISSION = {
   COURSE_READ: 'course:read',
   QUESTION_READ: 'question:read',
   QUESTION_WRITE: 'question:write',
-  LEAD_READ: 'lead:read',
-  LEAD_WRITE: 'lead:write',
-  CONVERSATION_SALES_READ: 'conversation:sales:read',
-  CONVERSATION_TEACHING_READ: 'conversation:teaching:read',
+  LEAD_READ: 'admin:lead:read',
+  LEAD_WRITE: 'admin:lead:follow',
+  // 后端只有一个会话读权限码，销售/助教来源由后端按角色与 source 过滤。
+  CONVERSATION_SALES_READ: 'admin:conversation:read',
+  CONVERSATION_TEACHING_READ: 'admin:conversation:read',
   KNOWLEDGE_READ: 'knowledge:read',
   KNOWLEDGE_WRITE: 'knowledge:write',
   ANALYTICS_READ: 'analytics:read',
   SYSTEM_READ: 'system:read',
 }
 
-export const ALL_PERMISSIONS = Object.values(PERMISSION)
+/** 去重：会话两个常量指向同一个后端码。 */
+export const ALL_PERMISSIONS = [...new Set(Object.values(PERMISSION))]
 
 /** 学员不授予后台权限码，仅通过登录态访问个人学习中心。 */
 export const ROLE_PERMISSIONS = {

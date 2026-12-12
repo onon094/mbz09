@@ -13,7 +13,7 @@ import { formatRelativeDay } from '@/utils/datetime'
  *
  * - `phone_masked` 是后端脱敏值，直接展示，前端不再二次打码（否则会出现 138**** ****）；
  * - 状态筛选走服务端参数，不在前端过滤，避免分页总数与列表不一致；
- * - 「意向跟进」按钮只在有 lead:write 时出现，真实拦截仍在后端。
+ * - 「意向跟进」按钮只在有 admin:lead:follow 时出现，真实拦截仍在后端。
  */
 const permissions = usePermissionsStore()
 

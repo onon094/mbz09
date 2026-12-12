@@ -111,7 +111,7 @@ describe('AccessGuard', () => {
   it('多权限 any 模式满足其一即可', () => {
     useAuthStore().applyMockLogin(ROLE.SALES)
     const wrapper = mountGuard({
-      permission: ['lead:read', 'question:write'],
+      permission: ['admin:lead:read', 'question:write'],
     })
     expect(wrapper.find('.secret').exists()).toBe(true)
   })
@@ -119,7 +119,7 @@ describe('AccessGuard', () => {
   it('all 模式需全部满足', () => {
     useAuthStore().applyMockLogin(ROLE.SALES)
     const wrapper = mountGuard({
-      permission: ['lead:read', 'question:write'],
+      permission: ['admin:lead:read', 'question:write'],
       mode: 'all',
     })
     expect(wrapper.find('.secret').exists()).toBe(false)

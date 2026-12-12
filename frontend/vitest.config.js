@@ -17,6 +17,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // 只收 .spec.js：tests/shared-markdown.test.js 用的是 node:test（见 npm run test:node），
+    // 混进 vitest 会报 "No test suite found"。
     include: ['tests/**/*.spec.js'],
     setupFiles: ['./tests/setup.js'],
     restoreMocks: true,

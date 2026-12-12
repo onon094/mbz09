@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 
-import { anchorize, parseMarkdown } from '@/utils/markdown'
+import { anchorize, parseMarkdown } from '@/utils/markdownToken'
 
 import InlineText from './InlineText.vue'
 

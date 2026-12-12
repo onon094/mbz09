@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 
-import { buildHeadingAnchorMap } from '@/utils/markdown'
+import { buildHeadingAnchorMap } from '@/utils/markdownToken'
 
 import MarkdownBody from './MarkdownBody.vue'
 
