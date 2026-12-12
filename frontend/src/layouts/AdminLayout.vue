@@ -11,10 +11,31 @@ const route = useRoute()
 const router = useRouter()
 
 const menu = computed(() => permissions.visibleAdminMenu)
-const currentGroup = computed(() =>
-  menu.value.find((group) => group.items.some((item) => item.path === route.path)),
-)
-const currentItem = computed(() => currentGroup.value?.items.find((item) => item.path === route.path))
+
+/**
+ * 详情页（/admin/leads/:id、/admin/conversations/:id）不在菜单里，
+ * 用最长前缀匹配回落到它的列表页，保证侧栏高亮与面包屑不空。
+ */
+function menuItemOf(path) {
+  let matched = null
+  menu.value.forEach((group) => {
+    group.items.forEach((item) => {
+      if (path === item.path) {
+        matched = { group, item }
+        return
+      }
+      if (!matched && path.startsWith(`${item.path}/`)) {
+        const current = matched
+        if (!current || item.path.length > current.item.path.length) matched = { group, item }
+      }
+    })
+  })
+  return matched
+}
+
+const activeItemPath = computed(() => menuItemOf(route.path)?.item.path || '')
+const crumbGroup = computed(() => menuItemOf(route.path)?.group)
+const crumbItem = computed(() => menuItemOf(route.path)?.item)
 
 function logout() {
   auth.logout()
@@ -41,7 +62,7 @@ function logout() {
             :key="item.path"
             :to="item.path"
             class="item"
-            :class="{ 'is-active': route.path === item.path }"
+            :class="{ 'is-active': activeItemPath === item.path }"
             :title="item.label"
           >
             <span class="item__dot" aria-hidden="true" />
@@ -66,9 +87,9 @@ function logout() {
         </button>
 
         <nav class="crumb" aria-label="面包屑">
-          <span class="crumb__group">{{ currentGroup?.label || '后台' }}</span>
+          <span class="crumb__group">{{ crumbGroup?.label || '后台' }}</span>
           <span class="crumb__sep" aria-hidden="true">/</span>
-          <span class="crumb__current">{{ currentItem?.label || route.meta.title }}</span>
+          <span class="crumb__current">{{ crumbItem?.label || route.meta.title }}</span>
         </nav>
 
         <div class="topbar__right">

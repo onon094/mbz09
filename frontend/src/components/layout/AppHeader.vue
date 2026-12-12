@@ -12,13 +12,14 @@ const router = useRouter()
 /**
  * 主导航按登录态分流（2026-12-12 裁决）：
  * - 游客：只看到公开展示页与课程（课程列表本身公开）；
- * - 已登录：个人主页 + 课程 + 练习 + 学情，不再显示「首页」——落地页对已登录用户会直接跳个人主页。
+ * - 已登录：个人主页 + 课程 + 助教 + 练习 + 学情，不再显示「首页」——落地页对已登录用户会直接跳个人主页。
  * 智能客服不在导航里，它是全站悬浮窗。
  */
 const NAV = [
   { to: '/', label: '首页', guest: true },
   { to: '/learning', label: '课程', guest: true },
   { to: '/home', label: '个人主页', auth: true },
+  { to: '/teaching', label: '智能助教', auth: true },
   { to: '/practice', label: 'AI 练习', auth: true },
   { to: '/analytics', label: '学情分析', auth: true },
 ]

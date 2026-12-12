@@ -24,7 +24,8 @@ describe('路由守卫（体验层，真实权限由后端校验）', () => {
   it('游客访问需登录页面时跳转登录并携带回跳地址', async () => {
     await router.push('/practice')
     expect(router.currentRoute.value.name).toBe('login')
-    expect(router.currentRoute.value.query.redirect).toBe('/practice')
+    // /practice 会先解析到真实入口 /practice/start，回跳地址用解析后的路径
+    expect(router.currentRoute.value.query.redirect).toBe('/practice/start')
   })
 
   it('课程中心对游客开放，不跳登录', async () => {
@@ -104,7 +105,7 @@ describe('路由守卫（体验层，真实权限由后端校验）', () => {
   it('旧路径 /paper 重定向到自主练习', async () => {
     useAuthStore().applyMockLogin(ROLE.STUDENT)
     await router.push('/paper')
-    expect(router.currentRoute.value.name).toBe('practice')
+    expect(router.currentRoute.value.name).toBe('practice-start')
   })
 
   it('已取消的注册与绑定入口不再可达（落到 404 或重定向）', async () => {

@@ -3,8 +3,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 
 /**
- * real 模式下客服接口尚未接入：
- * 必须禁用发送并明确提示，不允许把本地演示回复当作真实能力。
+ * real 模式：客服已接真实 `POST /api/v1/sales/chat`，因此
+ * 输入区与快捷问题都要在，且不能再出现「演示会话」标记。
+ * 本轮不校验真实网络返回（后端未接入前端测试环境）。
  */
 vi.mock('@/mocks', async (importOriginal) => {
   const actual = await importOriginal()
@@ -20,26 +21,26 @@ function mountWidget() {
 }
 
 describe('智能客服悬浮窗（real 模式）', () => {
-  it('展示接口未接入提示，不显示演示会话标记', async () => {
+  it('不显示演示会话标记', async () => {
     const wrapper = mountWidget()
     await wrapper.find('.fab').trigger('click')
 
-    expect(wrapper.text()).toContain('接口尚未接入后端')
+    expect(wrapper.text()).toContain('在线咨询')
     expect(wrapper.text()).not.toContain('演示会话')
   })
 
-  it('不渲染输入区，避免发出不存在的请求', async () => {
+  it('保留输入区，允许向真实接口发问', async () => {
     const wrapper = mountWidget()
     await wrapper.find('.fab').trigger('click')
 
-    expect(wrapper.find('#sales-draft').exists()).toBe(false)
-    expect(wrapper.find('.panel__send').exists()).toBe(false)
+    expect(wrapper.find('#sales-draft').exists()).toBe(true)
+    expect(wrapper.find('.panel__send').exists()).toBe(true)
   })
 
-  it('不渲染快捷问题', async () => {
+  it('保留快捷问题作为冷启动引导', async () => {
     const wrapper = mountWidget()
     await wrapper.find('.fab').trigger('click')
 
-    expect(wrapper.findAll('.quick')).toHaveLength(0)
+    expect(wrapper.findAll('.quick').length).toBeGreaterThan(0)
   })
 })

@@ -1,16 +1,20 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
+import { salesApi } from '@/api'
+import { ERROR_CODES } from '@/api/error'
 import { API_MODE } from '@/mocks'
 import { useAuthStore, useUiStore } from '@/stores'
 
 /**
- * 全站智能客服悬浮窗（基础版）。
+ * 全站智能客服悬浮窗（售前咨询）。
  *
- * 边界：
- * - 客服会话的真实接口（source=sales）尚未实现，本组件在 Mock 模式下用本地演示回复，
- *   并在面板内持续标注「演示会话」，不伪造后端已接通。
- * - real 模式下不发送任何请求，输入区禁用并提示接口待接入，避免把演示当真实能力。
+ * 严格按销售助手前端需求实现：
+ * - 打开窗口生成 conversation_id（同一窗口内不变，关窗重开生成新的）；
+ * - 每轮调用 POST /api/v1/sales/chat，按返回渲染 options 按钮 / courses 卡片 / 留资表单；
+ * - 联系方式只展示后端给的 contact_masked，永不展示、也不猜测明文；
+ * - 接口非流式，不做 SS 伪流式；
+ * - 错误按 code 分支，不解析 message 文案做业务判断。
  */
 const ui = useUiStore()
 const auth = useAuthStore()
@@ -20,56 +24,53 @@ const isDemo = API_MODE === 'mock'
 
 const draft = ref('')
 const sending = ref(false)
+const errorText = ref('')
 const listRef = ref(null)
-let seq = 0
+const formValues = reactive({})
+const formError = ref('')
 
-const QUICK_QUESTIONS = ['有哪些课程可以学习？', '练习和考试怎么开始？', '学情分析看什么？']
+let seq = 0
+let conversationId = ''
+
+const QUICK_QUESTIONS = ['我想学编程，学什么方向好？', '有哪些课程？', '怎么报名上课？']
+
+/** 每次开窗生成新会话 ID；crypto.randomUUID 不可用时退化为时间戳 + 随机串。 */
+function newConversationId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `conv-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+}
 
 const welcome = computed(() => {
   const name = auth.isAuthenticated ? auth.displayName : '同学'
-  return `${name}你好，我是码帮智智能客服。课程咨询、练习考试、账号与授权问题都可以问我。`
+  return `${name}你好，我是码帮智智能客服。想学什么方向、有没有基础，都可以告诉我，我帮你挑课程。`
 })
 
-const messages = ref([
-  { id: 1, role: 'assistant', text: '' },
-])
+const messages = ref([{ id: 1, role: 'assistant', text: welcome.value }])
 
-messages.value[0].text = welcome.value
+/** 最近一条带表单的消息决定表单是否显示。 */
+const activeForm = computed(() => {
+  for (let index = messages.value.length - 1; index >= 0; index -= 1) {
+    const message = messages.value[index]
+    if (message.form) return message.form
+    if (message.role === 'user') return null
+  }
+  return null
+})
 
-/** 演示回复：仅按关键词给出引导性回答，不代表真实模型输出。 */
-const DEMO_RULES = [
-  {
-    match: /价格|多少钱|购买|付款|支付|优惠|报名/,
-    text: '课程的定价、下单和支付都在老师平台完成，本平台不提供购买流程。如果你已在老师平台获得课程授权，回到「我的课程」就能看到对应课程。',
-  },
-  {
-    match: /课程|推荐|学什么|内容/,
-    text: '在「我的课程」里可以查看已授权的课程与学习进度，点进课程能看到章节和讲次。具体课程目录与视频由老师平台提供。',
-  },
-  {
-    match: /练习|考试|题目|做题|判分/,
-    text: '「AI 练习」会按课程和已学知识点出题，支持不定项选择、论述、代码填空、场景分析四类题型；「章节考试」按课程组织。两块功能在后续阶段接入。',
-  },
-  {
-    match: /学情|进度|薄弱|分析|报告/,
-    text: '「学情分析」会展示掌握度画像、章节趋势和薄弱章节建议。没有数据时会明确显示空态，不会用假数据填充。',
-  },
-  {
-    match: /账号|登录|密码|授权/,
-    text: '账号统一使用老师平台已授权的账号登录。本平台不提供注册、改密和绑定流程，账号问题需要在老师平台处理。',
-  },
-]
+const pendingOptions = computed(() => {
+  const last = messages.value.at(-1)
+  return last?.options?.length ? last.options : []
+})
 
-const DEMO_FALLBACK =
-  '这个问题我需要更具体的信息。你可以先说说想了解的课程名称，或者问练习、考试、学情、账号授权相关的功能。'
+const leadSaved = computed(() =>
+  messages.value.some((message) => message.lead_saved && message.contact_masked),
+)
 
-function demoReply(text) {
-  const hit = DEMO_RULES.find((rule) => rule.match.test(text))
-  return hit ? hit.text : DEMO_FALLBACK
-}
-
-function pushMessage(role, text) {
-  messages.value.push({ id: ++seq, role, text })
+function pushMessage(payload) {
+  seq += 1
+  messages.value.push({ id: seq, role: 'assistant', ...payload })
 }
 
 async function scrollToBottom() {
@@ -78,28 +79,87 @@ async function scrollToBottom() {
   if (el) el.scrollTop = el.scrollHeight
 }
 
+/** 错误提示：按 code 分支给出可执行建议，不展示后端原文里的技术细节。 */
+function readableError(error) {
+  const code = error?.code
+  if (code === ERROR_CODES.UNAUTHORIZED || error?.status === 401) {
+    return '登录状态已失效，请重新登录后再咨询。'
+  }
+  if (code === ERROR_CODES.RATE_LIMITED || error?.status === 429) {
+    return '咨询的人有点多，请稍后再试。'
+  }
+  if (error?.status === 404 || code === 'NOT_FOUND') {
+    return '客服服务暂不可用，可以先浏览「课程」，或稍后再来咨询。'
+  }
+  if (code === ERROR_CODES.TIMEOUT || code === ERROR_CODES.NETWORK_ERROR) {
+    return '网络异常，请检查连接后重试。'
+  }
+  return error?.message || '发送失败，请稍后重试。'
+}
+
 async function send(text) {
   const value = String(text ?? draft.value).trim()
-  if (!value || sending.value || !isDemo) return
+  if (!value || sending.value) return
 
-  pushMessage('user', value)
+  if (!conversationId) conversationId = newConversationId()
+
+  seq += 1
+  messages.value.push({ id: seq, role: 'user', text: value })
   draft.value = ''
   sending.value = true
+  errorText.value = ''
+  formError.value = ''
+
   scrollToBottom()
 
-  // 演示打字延迟，让交互节奏接近真实对话；不发起任何网络请求。
-  await new Promise((resolve) => setTimeout(resolve, 560))
-  pushMessage('assistant', demoReply(value))
-  sending.value = false
-  scrollToBottom()
+  try {
+    const result = await salesApi.chat({ conversationId, message: value })
+    pushMessage({
+      text: result.reply,
+      options: result.options,
+      courses: result.courses,
+      form: result.form,
+      lead_saved: result.lead_saved,
+      contact_masked: result.contact_masked,
+    })
+
+    if (result.form) {
+      Object.keys(formValues).forEach((key) => delete formValues[key])
+      result.form.fields.forEach((field) => {
+        formValues[field.name] = ''
+      })
+    }
+  } catch (error) {
+    errorText.value = readableError(error)
+  } finally {
+    sending.value = false
+    scrollToBottom()
+  }
 }
 
 function ask(question) {
   send(question)
 }
 
+function submitForm(form) {
+  const missing = form.fields.filter(
+    (field) => field.required && !String(formValues[field.name] ?? '').trim(),
+  )
+  if (missing.length) {
+    formError.value = `请填写${missing.map((field) => field.label).join('、')}`
+    return
+  }
+
+  // 按需求把表单内容拼成一句话发回，身份仍由后端识别。
+  const surname = String(formValues.surname ?? formValues.name ?? '').trim()
+  const contact = String(formValues.contact ?? formValues.mobile ?? '').trim()
+  const parts = []
+  if (surname) parts.push(`我姓${surname}`)
+  if (contact) parts.push(`联系方式${contact}`)
+  send(parts.join('，'))
+}
+
 function onKeydown(event) {
-  // Enter 发送，Shift+Enter 换行
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
     send()
@@ -114,8 +174,14 @@ function onEsc(event) {
   if (event.key === 'Escape' && open.value) close()
 }
 
+// 关窗即结束本次会话：下次打开是新的 conversation_id（需求 FR-006）。
 watch(open, (value) => {
-  if (value) scrollToBottom()
+  if (value) {
+    conversationId = newConversationId()
+    scrollToBottom()
+  } else {
+    conversationId = ''
+  }
 })
 
 onMounted(() => document.addEventListener('keydown', onEsc))
@@ -125,18 +191,25 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc))
 <template>
   <div class="sales">
     <Transition name="fade">
-      <div v-if="open" id="sales-panel" class="panel" role="dialog" aria-label="智能客服" aria-modal="false">
+      <div
+        v-if="open"
+        id="sales-panel"
+        class="panel"
+        role="dialog"
+        aria-label="智能客服"
+        aria-modal="false"
+      >
         <header class="panel__head">
           <div class="panel__id">
             <span class="panel__avatar" aria-hidden="true">AI</span>
             <div>
               <p class="panel__title">智能客服</p>
-              <p class="panel__sub">
-                {{ isDemo ? '演示会话 · 客服接口待接入' : '接口尚未接入后端' }}
-              </p>
+              <p class="panel__sub">{{ isDemo ? '演示会话 · 本地演示数据' : '在线咨询' }}</p>
             </div>
           </div>
-          <button type="button" class="panel__close" aria-label="关闭智能客服" @click="close">×</button>
+          <button type="button" class="panel__close" aria-label="关闭智能客服" @click="close">
+            ×
+          </button>
         </header>
 
         <div ref="listRef" class="panel__list" aria-live="polite" aria-relevant="additions">
@@ -146,25 +219,88 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc))
             class="msg"
             :class="`msg--${message.role}`"
           >
-            <p class="msg__bubble">{{ message.text }}</p>
+            <div class="msg__body">
+              <p class="msg__bubble">{{ message.text }}</p>
+
+              <!-- 方向 / 岗位选项：点了就把名称作为一句话发回 -->
+              <div v-if="message.options?.length" class="options">
+                <button
+                  v-for="option in message.options"
+                  :key="option.id"
+                  type="button"
+                  class="option"
+                  :disabled="sending"
+                  @click="ask(option.name)"
+                >
+                  {{ option.name }}
+                </button>
+              </div>
+
+              <!-- 课程卡片：只给名称、简介、时长，不含价格与课时 -->
+              <ul v-if="message.courses?.length" class="courses">
+                <li v-for="course in message.courses" :key="course.name" class="course">
+                  <p class="course__name">{{ course.name }}</p>
+                  <p v-if="course.intro" class="course__intro">{{ course.intro }}</p>
+                  <p v-if="course.duration" class="course__meta">{{ course.duration }}</p>
+                </li>
+              </ul>
+
+              <!-- 留资成功：只展示脱敏结果 -->
+              <p v-if="message.lead_saved && message.contact_masked" class="lead-ok">
+                已留资成功，我们会通过 {{ message.contact_masked }} 联系你。
+              </p>
+            </div>
           </div>
+
+          <form
+            v-if="activeForm"
+            class="lead"
+            aria-label="留下联系方式"
+            @submit.prevent="submitForm(activeForm)"
+          >
+            <p class="lead__title">{{ activeForm.title || '留下联系方式' }}</p>
+            <label
+              v-for="field in activeForm.fields"
+              :key="field.name"
+              class="lead__row"
+              :for="`lead-${field.name}`"
+            >
+              <span class="lead__label">
+                {{ field.label }}<span v-if="field.required" aria-hidden="true"> *</span>
+              </span>
+              <input
+                :id="`lead-${field.name}`"
+                v-model="formValues[field.name]"
+                class="lead__input"
+                type="text"
+                :required="field.required"
+                autocomplete="off"
+              />
+            </label>
+            <p v-if="formError" class="lead__error" role="alert">{{ formError }}</p>
+            <div class="lead__actions">
+              <button type="submit" class="btn btn--primary" :disabled="sending">提交</button>
+              <span class="lead__hint">只用于联系你，不会公开展示</span>
+            </div>
+          </form>
 
           <div v-if="sending" class="msg msg--assistant">
             <p class="msg__bubble msg__bubble--typing" aria-label="正在输入">···</p>
           </div>
         </div>
 
-        <div v-if="!isDemo" class="panel__offline">
-          智能客服接口尚未接入后端，当前不可发送消息。
-        </div>
+        <p v-if="errorText" class="panel__error" role="alert">{{ errorText }}</p>
+
+        <p v-if="leadSaved" class="panel__done">资料已提交，老师会尽快联系你。</p>
 
         <template v-else>
-          <div v-if="messages.length <= 1" class="panel__quick">
+          <div v-if="messages.length <= 1 && !pendingOptions.length" class="panel__quick">
             <button
               v-for="question in QUICK_QUESTIONS"
               :key="question"
               type="button"
               class="quick"
+              :disabled="sending"
               @click="ask(question)"
             >
               {{ question }}
@@ -276,9 +412,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc))
 }
 
 .panel {
-  width: 360px;
+  width: 380px;
   max-width: calc(100vw - var(--sp-5) * 2);
-  height: 480px;
+  height: 520px;
   max-height: calc(100vh - 140px);
   display: flex;
   flex-direction: column;
@@ -365,8 +501,14 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc))
   justify-content: flex-end;
 }
 
+.msg__body {
+  max-width: 88%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
 .msg__bubble {
-  max-width: 82%;
   padding: 9px var(--sp-3);
   border-radius: var(--radius);
   font-size: 13px;
@@ -393,6 +535,132 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc))
   letter-spacing: 2px;
 }
 
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.option {
+  padding: 6px 12px;
+  border: 1px solid var(--brand-500);
+  border-radius: var(--radius-pill);
+  background: var(--brand-50);
+  color: var(--brand-700);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.option:hover:not(:disabled) {
+  background: var(--brand-100);
+}
+
+.option:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.courses {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.course {
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.course__name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.course__intro {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.course__meta {
+  margin-top: var(--sp-1);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.lead-ok {
+  font-size: 12px;
+  color: var(--success-600);
+  background: var(--success-100);
+  border-radius: var(--radius-sm);
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.lead {
+  margin-top: var(--sp-1);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.lead__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lead__row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lead__label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.lead__input {
+  height: 34px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+}
+
+.lead__input:focus {
+  border-color: var(--brand-500);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--brand-100);
+}
+
+.lead__error {
+  font-size: 12px;
+  color: var(--danger-600);
+}
+
+.lead__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.lead__hint {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
 .panel__quick {
   display: flex;
   flex-wrap: wrap;
@@ -412,7 +680,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc))
   cursor: pointer;
 }
 
-.quick:hover {
+.quick:hover:not(:disabled) {
   border-color: var(--brand-500);
   color: var(--brand-600);
 }
@@ -464,11 +732,18 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc))
   cursor: not-allowed;
 }
 
-.panel__offline {
+.panel__error {
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--danger-100);
+  color: var(--danger-600);
+  font-size: 12px;
+}
+
+.panel__done {
   padding: var(--sp-3) var(--sp-4);
   border-top: 1px solid var(--border);
-  background: var(--warning-100);
-  color: var(--warning-600);
+  background: var(--success-100);
+  color: var(--success-600);
   font-size: 12px;
 }
 
@@ -493,7 +768,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onEsc))
 
   .panel {
     width: calc(100vw - var(--sp-3) * 2);
-    height: min(70vh, 520px);
+    height: min(76vh, 560px);
     max-height: calc(100vh - 120px);
   }
 

@@ -31,7 +31,6 @@ describe('路由表（按使用场景划分）', () => {
     expect(map).toEqual({
       // 客服已整合为全站悬浮窗：未登录回公开展示页，登录后由守卫送到个人主页
       '/sales': 'landing',
-      '/teaching': 'learning',
       '/paper': 'practice',
       '/grading': 'practice-history',
       '/courses': 'learning',
@@ -74,8 +73,69 @@ describe('路由表（按使用场景划分）', () => {
     const componentPaths = routes.filter((route) => route.component).map((route) => route.path)
     expect(componentPaths).not.toContain('/paper')
     expect(componentPaths).not.toContain('/grading')
-    expect(componentPaths).not.toContain('/teaching')
     expect(componentPaths).not.toContain('/sales')
+  })
+
+  it('助教 / 练习 / 考试 / 学情已是真实页面，不再是占位', () => {
+    const byName = Object.fromEntries(routes.filter((r) => r.name).map((r) => [r.name, r]))
+    const names = [
+      'teaching',
+      'practice-start',
+      'practice-history',
+      'practice-session',
+      'practice-result',
+      'exam-entry',
+      'exam-history',
+      'exam-session',
+      'exam-result',
+      'analytics',
+    ]
+
+    names.forEach((name) => {
+      expect(byName[name], `${name} 路由缺失`).toBeTruthy()
+      // 占位页统一带 phase 标记；真实页面没有
+      expect(byName[name].meta.phase, `${name} 仍是占位页`).toBeUndefined()
+      expect(byName[name].meta.requiresAuth).toBe(true)
+    })
+  })
+
+  it('/practice 只做重定向，保留旧侧边栏入口可用', () => {
+    const entry = routes.find((route) => route.name === 'practice')
+
+    expect(entry.redirect).toEqual({ name: 'practice-start' })
+    expect(entry.component).toBeUndefined()
+    // 有真实入口页承载内容
+    expect(routes.find((route) => route.name === 'practice-start').component).toBeTruthy()
+  })
+
+  it('练习与考试历史按路由固定类型，不靠前端切换', () => {
+    const byName = Object.fromEntries(routes.filter((r) => r.name).map((r) => [r.name, r]))
+    expect(byName['practice-history'].meta.sessionType).toBe('practice')
+    expect(byName['exam-history'].meta.sessionType).toBe('chapter_exam')
+    // 同一组件复用，仅靠 meta 区分
+    expect(byName['practice-history'].component).toBe(byName['exam-history'].component)
+    expect(byName['practice-session'].component).toBe(byName['exam-session'].component)
+    expect(byName['practice-result'].component).toBe(byName['exam-result'].component)
+  })
+
+  it('后台线索与会话的列表、详情路由都指向真实页面', () => {
+    const byName = Object.fromEntries(routes.filter((r) => r.name).map((r) => [r.name, r]))
+    const detailNames = [
+      'admin-leads',
+      'admin-lead-detail',
+      'admin-conversations',
+      'admin-conversation-detail',
+    ]
+
+    detailNames.forEach((name) => {
+      expect(byName[name], `${name} 路由缺失`).toBeTruthy()
+      expect(byName[name].meta.phase).toBeUndefined()
+      expect(byName[name].meta.requiresBackoffice).toBe(true)
+    })
+
+    // 详情路径都要带参数，否则列表链接会撞到同一路由
+    expect(byName['admin-lead-detail'].path).toContain(':leadId')
+    expect(byName['admin-conversation-detail'].path).toContain(':conversationId')
   })
 
   it('已取消注册、账号绑定与后台用户/角色管理页面', () => {
@@ -110,8 +170,16 @@ describe('路由表（按使用场景划分）', () => {
 
   it('练习与考试的静态路径优先于动态作答路径', () => {
     const paths = routes.map((route) => route.path)
+    // /practice/history 必须排在 /practice/session/:practiceId 之前，
+    // 否则 history 会被动态段吞掉。
     expect(paths.indexOf('/practice/history')).toBeLessThan(
-      paths.indexOf('/practice/:practiceId/answer'),
+      paths.indexOf('/practice/session/:practiceId'),
+    )
+    expect(paths.indexOf('/exam/history')).toBeLessThan(paths.indexOf('/exam/session/:practiceId'))
+    // 后台同理：列表要在详情之前
+    expect(paths.indexOf('/admin/leads')).toBeLessThan(paths.indexOf('/admin/leads/:leadId'))
+    expect(paths.indexOf('/admin/conversations')).toBeLessThan(
+      paths.indexOf('/admin/conversations/:conversationId'),
     )
   })
 })

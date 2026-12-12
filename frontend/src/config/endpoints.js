@@ -40,6 +40,72 @@ export const PLATFORM_ENDPOINTS = {
    */
   courseList: (page = 1, size = 12, subjectId = null) =>
     `/eduservice/coursefront/getFrontCourseList/${page}/${size}/${subjectId ?? 'undefined'}`,
+
+  /**
+   * 我的课程（已授权课程）。
+   * 实测：无 token 时返回 code 20081「登陆凭证过期」，GET 返回 405，必须 POST + `token` 头。
+   * @param {number} page 页码
+   * @param {number} size 每页条数（平台上限 100）
+   */
+  myCourses: (page = 1, size = 100) =>
+    `/eduservice/coursefront/getUsersCourseList/${page}/${size}`,
+
+  /**
+   * 课程视频列表（含章节、时长、正文、摘要）。
+   * 实测：同样要求 token，GET 返回 405。响应 items 字段：
+   * videoSourceId / chapterId / title / duration / courseDocument / summary。
+   * @param {string|number} courseId 课程 ID
+   */
+  videoList: (courseId, page = 1, size = 100) =>
+    `/eduvod/video/getFrontVideoList/${courseId}/${page}/${size}`,
+}
+
+/**
+ * 本系统后端业务端点（`/api/v1` 相对路径）。
+ *
+ * 一次集中登记，页面与 api 层不写裸 URL。
+ * 路径与字段以各模块交付的前端需求文档为准（2026-12-12 版）。
+ */
+export const API_ENDPOINTS = {
+  sales: {
+    chat: '/sales/chat',
+  },
+
+  teaching: {
+    ask: '/teaching/ask',
+    askStream: '/teaching/ask/stream',
+    feedback: '/teaching/feedback',
+    conversations: '/teaching/conversations',
+    messages: (conversationId) =>
+      `/teaching/conversations/${encodeURIComponent(conversationId)}/messages`,
+    documentContent: (documentId) =>
+      `/teaching/documents/${encodeURIComponent(documentId)}/content`,
+  },
+
+  practice: {
+    sessions: '/practice/sessions',
+    inProgress: '/practice/sessions/in-progress',
+    session: (practiceId) => `/practice/sessions/${encodeURIComponent(practiceId)}`,
+    answers: (practiceId) => `/practice/sessions/${encodeURIComponent(practiceId)}/answers`,
+  },
+
+  analytics: {
+    profile: (studentId) => `/analytics/students/${encodeURIComponent(studentId)}/profile`,
+    trend: (studentId) => `/analytics/students/${encodeURIComponent(studentId)}/trend`,
+    weaknesses: (studentId) => `/analytics/students/${encodeURIComponent(studentId)}/weaknesses`,
+  },
+
+  admin: {
+    leads: '/admin/leads',
+    lead: (leadId) => `/admin/leads/${encodeURIComponent(leadId)}`,
+    followUps: (leadId) => `/admin/leads/${encodeURIComponent(leadId)}/follow-ups`,
+    conversations: '/admin/conversations',
+    conversation: (conversationId) =>
+      `/admin/conversations/${encodeURIComponent(conversationId)}`,
+  },
+
+  /** 开发环境演示用练习 Token 发放（仅 dev 后端提供，正式环境不存在）。 */
+  devSession: '/dev/session',
 }
 
 /** 平台业务码（实测：成功 20000，业务失败 20001）。 */

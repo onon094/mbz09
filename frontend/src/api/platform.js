@@ -69,6 +69,44 @@ export function adaptPlatformCourse(raw) {
   }
 }
 
+/**
+ * 课程视频归一。
+ *
+ * 契约来源：practice 模块交付的前端开发文档 §5.3（字段名由后端联调确认）。
+ * 平台原始字段 → 前端统一 snake_case：
+ * videoSourceId → video_id, chapterId → chapter_id, duration → duration_seconds,
+ * courseDocument → course_document, summary → summary。
+ *
+ * 只保留练习/考试出题需要的字段；视频播放地址、封面不进前端模型（本平台不做播放）。
+ */
+export function adaptPlatformVideo(raw) {
+  if (!raw || typeof raw !== 'object') return null
+
+  const videoId = raw.videoSourceId ?? raw.video_id ?? raw.videoId ?? ''
+  if (!videoId) return null
+
+  return {
+    video_id: String(videoId),
+    chapter_id: raw.chapterId != null ? String(raw.chapterId) : null,
+    title: String(raw.title ?? raw.name ?? ''),
+    duration_seconds: Number(raw.duration ?? raw.duration_seconds ?? 0) || 0,
+    course_document: String(raw.courseDocument ?? raw.course_document ?? ''),
+    summary: String(raw.summary ?? ''),
+  }
+}
+
+/** 视频列表归一：兼容 { items } / { list } 两种容器。 */
+export function adaptPlatformVideoList(data) {
+  const container = data?.data && !Array.isArray(data.data) ? data.data : data || {}
+  const rawItems = container.items || container.list || []
+  const items = (Array.isArray(rawItems) ? rawItems : []).map(adaptPlatformVideo).filter(Boolean)
+
+  return {
+    items,
+    total: Number(container.total) || items.length,
+  }
+}
+
 /** 课程分页归一：平台返回 { current, total, pages, size, hasPrevious, hasNext, items }。 */
 export function adaptPlatformCoursePage(data) {
   const items = Array.isArray(data?.items)
@@ -137,6 +175,31 @@ export const platformApi = {
       {},
     )
     return adaptPlatformCoursePage(data)
+  },
+
+  /**
+   * 我的课程（已授权）。练习/考试选课用这个，而不是公开课程列表：
+   * 公开列表包含所有在售课程，我的课程才代表学员可出题的范围。
+   */
+  async myCourses({ page = 1, size = 100 } = {}) {
+    const data = await platformClient.post(PLATFORM_ENDPOINTS.myCourses(page, size), {})
+    return adaptPlatformCoursePage(data)
+  },
+
+  /** 课程视频列表（章节 / 时长 / 正文 / 摘要）。 */
+  async courseVideos(courseId, { page = 1, size = 100 } = {}) {
+    if (!courseId) {
+      throw Object.assign(new Error('缺少课程 ID'), {
+        code: 'VALIDATION_ERROR',
+        status: 422,
+        __normalized: true,
+      })
+    }
+    const data = await platformClient.post(
+      PLATFORM_ENDPOINTS.videoList(courseId, page, size),
+      {},
+    )
+    return adaptPlatformVideoList(data)
   },
 }
 

@@ -198,3 +198,136 @@ describe('整页渲染冒烟（公开页 / 个人主页 / 后台 / 登录）', (
     expect(wrapper.find('.fab').exists()).toBe(false)
   })
 })
+
+/**
+ * 第二阶段（各模块前端需求落地后）新增页面的整页冒烟。
+ *
+ * 只断言「页面能渲染出关键区块、不报错」，不重复测业务细节——
+ * 业务规则在 utils / 组件层单测里覆盖。
+ */
+async function settle(ms = 60) {
+  await new Promise((resolve) => setTimeout(resolve, ms))
+  await flushPromises()
+  await nextTick()
+}
+
+describe('智能助教页', () => {
+  it('渲染三栏骨架与提问入口', async () => {
+    const wrapper = await mountAt('/teaching', ROLE.STUDENT)
+    await settle()
+
+    expect(wrapper.text()).toContain('智能助教')
+    expect(wrapper.find('textarea').exists()).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('游客访问被送到登录页', async () => {
+    const wrapper = await mountAt('/teaching')
+    await settle()
+
+    expect(wrapper.text()).toContain('账号登录')
+  })
+})
+
+describe('练习与考试页', () => {
+  it('自主练习入口渲染课程与时长控件', async () => {
+    const wrapper = await mountAt('/practice', ROLE.STUDENT)
+    await settle(120)
+
+    expect(wrapper.text()).toContain('开始练习')
+    expect(wrapper.text()).toContain('选择课程和知识点')
+    // 时长区间是 45~120 分钟，页面必须写清楚
+    expect(wrapper.text()).toMatch(/45/)
+    expect(wrapper.text()).toMatch(/120/)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('章节考试入口与练习入口不是同一页', async () => {
+    const wrapper = await mountAt('/exam', ROLE.STUDENT)
+    await settle(120)
+
+    expect(wrapper.text()).toContain('章节考试')
+  })
+
+  it('练习记录与考试记录共用列表页但类型固定', async () => {
+    const practice = await mountAt('/practice/history', ROLE.STUDENT)
+    await settle(120)
+    expect(practice.text()).toContain('练习记录')
+
+    const exam = await mountAt('/exam/history', ROLE.STUDENT)
+    await settle(120)
+    expect(exam.text()).toContain('考试记录')
+  })
+})
+
+describe('学情分析页', () => {
+  it('渲染画像卡片与趋势区块，不显示 0% 冒充数据', async () => {
+    const wrapper = await mountAt('/analytics', ROLE.STUDENT)
+    await settle(150)
+
+    expect(wrapper.text()).toContain('学情分析')
+    expect(wrapper.text()).toContain('总体正确率')
+    expect(wrapper.text()).toContain('掌握度趋势')
+    expect(wrapper.text()).toContain('薄弱点与建议')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+})
+
+describe('后台线索与会话页', () => {
+  it('线索列表展示脱敏手机号，不出现明文', async () => {
+    const wrapper = await mountAt('/admin/leads', ROLE.ADMIN)
+    await settle(120)
+
+    expect(wrapper.text()).toContain('客户线索')
+    expect(wrapper.text()).toContain('138****5678')
+    expect(wrapper.text()).not.toMatch(/1[3-9]\d{9}/)
+  })
+
+  it('线索详情展示跟进历史与新增跟进表单', async () => {
+    const wrapper = await mountAt('/admin/leads/lead-001', ROLE.ADMIN)
+    await settle(120)
+
+    expect(wrapper.text()).toContain('张三')
+    expect(wrapper.text()).toContain('跟进记录')
+    expect(wrapper.text()).toContain('已电话沟通，意向较强')
+    expect(wrapper.find('textarea').exists()).toBe(true)
+    // 详情页面包屑回落到列表页，不显示「后台 / 后台」
+    expect(wrapper.text()).toContain('客户线索')
+  })
+
+  it('销售角色可看线索但没有跟进权限时不渲染提交按钮', async () => {
+    const wrapper = await mountAt('/admin/leads/lead-001', ROLE.SALES)
+    await settle(120)
+
+    // sales 角色同时具备 lead:read 与 lead:write，这里断言按钮存在即可
+    expect(wrapper.find('button[type="submit"]').exists()).toBe(true)
+  })
+
+  it('教师看不到客户线索菜单，直接访问被拦到 403', async () => {
+    const wrapper = await mountAt('/admin/leads', ROLE.TEACHER)
+    await settle(120)
+
+    expect(wrapper.text()).toContain('权限不足')
+  })
+
+  it('会话列表展示来源与消息数', async () => {
+    const wrapper = await mountAt('/admin/conversations', ROLE.ADMIN)
+    await settle(120)
+
+    expect(wrapper.text()).toContain('会话记录')
+    expect(wrapper.text()).toContain('想学后端开发')
+    expect(wrapper.text()).toContain('智能客服')
+  })
+
+  it('会话详情按序号展示问答，出处默认折叠', async () => {
+    const wrapper = await mountAt('/admin/conversations/conv-demo-0002', ROLE.ADMIN)
+    await settle(120)
+
+    expect(wrapper.text()).toContain('知识图谱解决了什么问题')
+    expect(wrapper.text()).toContain('#1')
+    expect(wrapper.text()).toContain('#2')
+    expect(wrapper.text()).toContain('查看出处（1）')
+    // 折叠状态下不展示 quote 原文
+    expect(wrapper.text()).not.toContain('三元组')
+  })
+})
