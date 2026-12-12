@@ -444,14 +444,14 @@ async def test_real_create_app_wiring_with_alembic_and_milvus_lite(
         llm_api_key="dummy",
         llm_base_url="https://api.example.com/v1",
         llm_model="dummy-model",
+        embedding_api_key="dummy",
+        embedding_base_url="https://emb.example.com/v1",
+        embedding_model="dummy-emb",
+        embedding_dim=4,
     )
     await asyncio.to_thread(initialize_database, settings)
 
     monkeypatch.setenv("TA_DOCS_ROOT", str(docs_dir))
-    monkeypatch.setenv("TA_EMBEDDING_DIM", "4")
-    monkeypatch.setenv("EMBEDDING_DIM", "4")
-    monkeypatch.setenv("EMBEDDING_API_KEY", "dummy")
-    monkeypatch.setenv("EMBEDDING_MODEL", "dummy-emb")
 
     async def fake_embed_texts(self, texts):
         return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
@@ -530,3 +530,14 @@ async def test_real_create_app_wiring_with_alembic_and_milvus_lite(
             doc_res = await client.get(f"/api/v1/teaching/documents/{doc_id}/content", headers=stu_h)
             assert doc_res.status_code == 200
             assert any(a["reader_anchor"] == anchor for a in doc_res.json()["anchors"])
+
+            # 验证 v0.6 数据库真实落库并读回 answer_type
+            hist_res = await client.get(
+                f"/api/v1/teaching/conversations/{b1['conversation_id']}/messages",
+                headers=stu_h,
+            )
+            assert hist_res.status_code == 200
+            hist_items = hist_res.json()["items"]
+            assert len(hist_items) == 4
+            assert hist_items[1]["answer_type"] == "grounded"
+            assert hist_items[3]["answer_type"] == "grounded"

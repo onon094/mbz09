@@ -103,7 +103,37 @@ async def test_shared_conversation_and_feedback_adapters(sqlite_session_factory)
         user_id=user_id, conversation_id=conv_id, limit=20, after_sequence=0
     )
     assert len(messages) == 2
+    assert messages[1]["answer_type"] == "grounded"
     assert messages[1]["source_refs"][0]["document_id"] == "doc-1"
+
+    # 验证 v0.6 answer_type 真实持久化读回（含带出处降级 degraded 与无依据 not_found）
+    await adapter.append_exchange(
+        user_id=user_id,
+        course_id="course-1",
+        conversation_id=conv_id,
+        user_message="解释一下位置编码",
+        assistant_message="讲解服务暂时繁忙，附相关课件片段：",
+        answer_type="degraded",
+        source_refs=[{"ref_index": 1, "document_id": "doc-1", "quote": "PE"}],
+    )
+    await adapter.append_exchange(
+        user_id=user_id,
+        course_id="course-1",
+        conversation_id=conv_id,
+        user_message="红烧肉怎么做？",
+        assistant_message="课件中未找到相关内容。",
+        answer_type="not_found",
+        source_refs=[],
+    )
+    all_msgs = await adapter.list_messages(
+        user_id=user_id, conversation_id=conv_id, limit=20, after_sequence=0
+    )
+    assert len(all_msgs) == 6
+    assert [all_msgs[1]["answer_type"], all_msgs[3]["answer_type"], all_msgs[5]["answer_type"]] == [
+        "grounded",
+        "degraded",
+        "not_found",
+    ]
 
     fake_redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     redis_cache = RedisCacheAdapter(fake_redis, module="teaching")
