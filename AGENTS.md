@@ -1,9 +1,9 @@
 # AGENTS.md — 码帮智教育智能体平台团队开发规约
 
 > 适用于仓库内所有 AI 编程助手及五人开发团队。目标：模块独立开发、公共文件单一维护者、契约先行、最小改动、可重复测试、低冲突合并。
-> 本文件定义协作约束，不替代需求文档及已冻结的 API、端口、数据库契约。版本：2026-12-12（首轮协同文档R2），数据库基线仍为 v0.5。实际目录以现有仓库为准，不得为迎合示例擅自重构。
+> 本文件定义协作约束，不替代需求文档及已冻结的 API、端口、数据库契约。版本：2026-12-12（首轮协同文档R2），数据库基线 v0.6。实际目录以现有仓库为准，不得为迎合示例擅自重构。
 
-协同入口：[第二轮Agent接入](docs/shared-agent-integration-v2.md) · [首轮冲突与方案](docs/adr/20261212-shared-round1-reconciliation.md)。需求单状态不代表代码已实现，未发布的候选契约不得用于生产调用。
+接入入口：[公共协同实现报告](docs/公共协同实现报告.md)。本轮组长已授权实施公共代码、匿名访客例外和v0.6迁移。
 
 ## 1. 开工前必须执行
 
@@ -76,7 +76,7 @@
 - Application 负责业务编排，通过 Port 注入能力，不直接绑定外部模型客户端。
 - Infrastructure 负责 Repository、ORM 到领域对象的映射、Adapter、外部服务；ORM 声明集中于 shared/infrastructure/db/models/，由组长维护。
 - Interface 负责 HTTP 请求、DTO、认证、调用用例，不承载复杂业务规则。
-- Shared 不依赖任何 Context 或 API；组长集中维护已确认的十张 ORM 及公共会话访问基础，其余业务规则不得塞入 Shared。
+- Shared 不依赖任何 Context 或 API；组长集中维护已确认的ORM 及公共会话访问基础，其余业务规则不得塞入 Shared。
 - 各叶子领域不能直接导入彼此的内部 Service、ORM 或 Repository。
 - 出题、批改生产者允许按既有契约依赖 self_practice.domain.ports，禁止反向循环依赖。
 - 跨领域读取、管理操作、学情数据回流通过已冻结端口、ACL、只读投影或组长批准的集成适配器完成。
@@ -99,10 +99,10 @@
 ## 6. 数据库与迁移（集中 ORM）
 
 - 唯一数据库入口：沿用项目 Shared 的 Base、Engine、Session、get_db；新增集中模型目录 shared/infrastructure/db/models/。所有表只声明一次。
-- 组长按《数据库设计_v0.5.md》《数据表调用说明_v0.5.md》统一实现全部 10 张表及模型注册。按业务拆分模型文件 practice.py、sales.py、teaching.py、identity.py、conversation.py；禁止在 contexts 中再声明 ORM、Base 或 Engine。
+- 组长按《数据库设计_v0.6.md》及兼容的《数据表调用说明_v0.5.md》维护原10张核心表及v0.6 operation_log审计表和模型注册。按业务拆分模型文件 practice.py、sales.py、teaching.py、identity.py、conversation.py；禁止在 contexts 中再声明 ORM、Base 或 Engine。
 - 组员在自己的 infrastructure/repository 中导入集中 ORM 并实现查询、写入及映射；不得绕过领域服务直接写其他模块表。跨域读通过公开端口或批准的只读投影。
 - 本地每人独立 SQLite，测试使用临时 SQLite；开启外键检查，内存数据库跨线程测试采用合适连接池。唯一约束、索引、JSON 默认工厂、UTC 时间、Decimal、UUID 均按数据字典，兼容 MySQL。
-- 核心表：practice_session、practice_question、practice_answer、crm_lead、knowledge_document、sys_user、sys_role、sys_user_role、sys_role_permission、conversation_message。FAQ 使用 faq.md，不建 faq / crm_follow_up / knowledge_chunk / course / course_category / video 等表。
+- 核心表：practice_session、practice_question、practice_answer、crm_lead、knowledge_document、sys_user、sys_role、sys_user_role、sys_role_permission、conversation_message；v0.6增加operation_log。FAQ 使用 faq.md，不建 faq / crm_follow_up / knowledge_chunk / course / course_category / video 等表。
 - crm_lead 使用 follow_up_history 保存完整跟进记录，事务内同步最后跟进信息；并发更新不可覆盖历史。knowledge_document 包含 error_message、indexed_at、file_hash、chunk_count；索引失败保留上次成功索引。
 - 会话统一由公共仓储/服务追加及查询；source 区分 sales/teaching，role 区分 user/assistant；conversation_id 聚合，身份鉴权及序号唯一性由公共接口保证。
 - 统一初始化命令注册所有模型后建本地空库；create_all 仅用于新建开发/测试库，不能升级已有表。Alembic 迁移只由组长生成和审核；已有 SQLite 数据需保留时走迁移，不自动删除。切换 MySQL 使用配置及正式迁移，不合并 SQLite 文件。
@@ -219,7 +219,7 @@
 
 ### 13.1 文档与数据基线
 
-- 开工读本文件、README、docs/team-agent-guide.md、Shared 指南、本人需求/契约和测试；涉及数据库必须读 docs/database-contract.md 及其指向的两份 v0.5 原文。
+- 开工读本文件、README、docs/team-agent-guide.md、Shared 指南、本人需求/契约和测试；涉及数据库必须读 docs/database-contract.md 及其指向的当前v0.6字典（v0.5仅历史参考）。
 - 2026-12-11 组长本轮任务明确授权按 v0.5 创建十张核心表。发布范围不包含外部课程接口、未确认数据权限及业务流程；不得由示例推断业务字段或补表。
 - docs/database-design.md 是历史 PostgreSQL 规划；当前 SQLite/MySQL、Milvus Lite/Milvus 及 v0.5 十表优先。历史交付报告不是新开发授权。
 - 表结构将来有新版本时，由组长更新发布入口，成员只读。发现实质冲突先报告路径、差异、影响，暂停受影响项并继续独立工作。
@@ -237,8 +237,8 @@
 
 - LLM：shared.infrastructure.llm 的 invoke_llm / ainvoke_llm 返回 str；astream_llm 为异步文本增量。仅 OpenAI 兼容真实客户端；不恢复 FakeLLM、旧 LLMPort、复杂工厂或统一 Agent 循环。现有业务目录没有旧 LLMPort 消费者。
 - 统一 Settings 管理配置。缺少 LLM Key 时按需调用报错，不返回伪造结果；普通测试用 Mock/AsyncMock/MockTransport。
-- 短期 Memory/缓存不是长期记录。长期会话使用 ConversationStore 和唯一 conversation_message 表；身份来自验签 Token，不能信任客户端自报 user_id/visitor_id。
-- get_current_identity 接受已验签用户/访客，get_current_user 仅允许有效本地用户；缺失、非法、过期凭证拒绝访问，不能默认放行。登录、角色及数据权限业务由 admin_console 等领域实现。
+- 短期 Memory/缓存不是长期记录。长期会话使用 ConversationStore 和唯一 conversation_message 表；登录用户身份来自验签Token，不能自报user_id。匿名访客例外：组长明确授权sales客服免Token，可用X-Visitor-Id自报UUID或服务端Cookie生成的访客标识；标识仅隔离匿名会话，不代表已认证用户。
+- get_current_identity接受有效Bearer，或仅在/api/v1/sales及其子路径接受免Token匿名访客（按频率限制、UUID标识和Cookie隔离）；收到非法Bearer不得退回匿名。get_current_user始终仅允许active本地用户，助教/练习/学情/后台不能使用此匿名例外；缺失、非法、过期凭证拒绝访问。登录、角色及数据权限业务由 admin_console 等领域实现。
 - HTTP 成功直接返回业务对象；错误保留字符串 code/message/details/request_id 和正确状态码；ok() 仅可选，不全局强加 envelope。
 - 复用 Base、Session/事务、HTTP、Cache/Memory、日志和安全组件；业务 Prompt、RAG、出题、批改、课程转换及 RBAC 留在对应领域。
 - Context 不导入 api；在模块 infrastructure 的依赖工厂使用 Shared，或由组长公共入口装配。模块独立 Router 测试可以在测试代码导入公共依赖并 override。
@@ -251,13 +251,14 @@
 - 不盲选 ours/theirs，不删除功能、弱化测试或关闭架构检查，不以“只改一行”绕过文件归属。
 - 空 Router 已注册不代表业务接口已开发；未完成装配、迁移、外部验证分别如实报告，不能描述为已上线。
 
-## 14. 首轮完成后的文档协调与接入状态（2026-12-12）
+## 14. 本轮实施裁决
 
-- 每次接入先读docs/shared-agent-integration-v2.md及实际分支/commit；模块报告称完成不等于Shared分支已集成。引用不存在的业务工厂前先核对真实导出。
-- docs/协同申请/五份材料是本轮用户提供的输入快照，保留原文；不恢复每任务强制申请文件制度。后续仍在群聊/PR说明公共需求。
-- 当前十表89列、Store无answer_type，Settings无EMBEDDING_*/RERANK_*；HTTP访客/身份桥接和业务服务装配也未在本轮实现。新增列/表须先确认新数据字典再迁移，不改初始revision、不放宽测试换绿灯。
-- 平台token和本地JWT分开；本地sys_user映射/权限不能由前端角色、自报ID或未验证外部JWT代替。没有账号管理页面不等于取消本地身份基础。
-- 后台权限码、审计取舍、跨域跟进Port、草稿及SSE完整DTO按协调记录继续确认；建议方案不等于生产写入/权限特批。
-- 保留当前锁定依赖与Python3.10；其他分支无锁requirements不自动覆盖。MySQL异步asyncmy不替换为同步PyMySQL，显式依赖不依赖偶然传递安装。
-- UI范围减法不自动删除其他领域或其输入契约。普通会话不开放任意全局读取；临时直接跨域写适配器不默认进入正式装配。
-- 真正合入业务Router时由组长更新“必须空”旧断言为端点/前缀/唯一性/鉴权/单模块隔离；架构例外仅限批准的精确依赖方向。未经实际验证不报告联调成功。
+- 组长已授权匿名客服免Token，例外只限sales；访客ID是匿名会话访问标识，不应公开、可随时清Cookie换新；知道他人标识可能访问其匿名会话，不能用它授予登录用户或后台权限。
+- 数据库v0.6为11表98列：新增answer_type可空列和operation_log。迁移0002保持旧数据，禁止改写0001或用create_all升级已有库。
+- 最大模型输出默认/模板/本机.env统一8192；Embedding/Rerank配置统一Settings，密钥不提交。
+- 正式采用admin:lead:read、admin:lead:follow、admin:conversation:read；通过显式seed脚本初始化，禁止默认管理员或自动提权。
+- 在sales尚无跟进公开实现期间，组长明确批准api.lead_writer.AuditedLeadWriter作为唯一跨域跟进适配器，经admin使用方依赖注入。必须鉴权、比较更新防丢历史，并与操作审计在同一事务提交；不允许其他Context复制直接写入。
+- 应用经api.assembly显式装配已合入的practice工厂和admin适配器，缺模块时保留骨架，不吞实际模块内部导入错误。依赖保持现有锁定异步技术栈。
+- 客服沿用实际模块JSON响应；助教沿用/teaching/ask及/teaching/ask/stream。不要按旧历史建议另造一套/qa/sessions接口。
+- 热门课程跨用户会话聚合、无真实来源的课程资料接口不做；资料保持空态。助教不新增购课校验，其他域已有规则不擅删。
+- logout首版删除客户端JWT，不承诺即时撤销，不提供refresh。平台认证只接受服务端可信接口验证后的稳定用户ID，禁止把外部token当本地JWT。
