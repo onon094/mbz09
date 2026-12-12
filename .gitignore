@@ -67,3 +67,5 @@ tmp/
 /data/weights/
 /data/vector_indexes/
 /data/indexes/
+
+.workbuddy/

@@ -1,3 +1,5 @@
+> 本轮已实施answer_type、统一向量模型配置、认证和草稿HTTP；当前权威状态见[实现报告](公共协同实现报告.md)。旧第8节候选描述仅记录首轮分析，不代表仍待实现。
+
 # 公共端口与调用契约
 
 > R2入口：[第二轮Agent接入说明](shared-agent-integration-v2.md)。现行签名与下一轮候选必须区分，字段升级/业务端口未落地时不得照候选签名调用。
@@ -31,7 +33,7 @@ shared.infrastructure.conversation：ConversationIdentity(user_id=None,visitor_i
 ~~~python
 # ConversationStore(session_factory)
 async def append_message(self, *, identity, source, role, message,
-                         conversation_id=None, course_id=None, source_refs=None): ...
+                         conversation_id=None, course_id=None, source_refs=None, answer_type=None): ...
 async def list_messages(self, *, identity, source, conversation_id,
                         limit=50, after_sequence=0): ...
 async def list_conversations(self, *, identity, source, page=1, page_size=20): ...

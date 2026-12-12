@@ -18,11 +18,23 @@ def _response(request, status, code, message, details=None, headers=None):
     safe_headers = dict(headers or {})
     if request_id:
         safe_headers["X-Request-Id"] = request_id
-    return JSONResponse(
+    result = JSONResponse(
         status_code=status,
         content=error(code, message, details=details, request_id=request_id),
         headers=safe_headers,
     )
+    visitor = getattr(request.state, "anonymous_visitor_id", None)
+    if visitor:
+        result.set_cookie(
+            "mbz_visitor_id",
+            visitor,
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="lax",
+            max_age=86400,
+        )
+        result.headers["X-Visitor-Id"] = visitor
+    return result
 
 
 def register_exception_handlers(app: FastAPI) -> None:
