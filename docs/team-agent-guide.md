@@ -1,5 +1,7 @@
 # 发给业务开发 Agent 的开工说明
 
+> 2026-12-12：首轮已交报告后，先读 [第二轮协同接入R2](shared-agent-integration-v2.md)。本页保留基础开工步骤；涉及新字段/身份桥接/权限/装配时以R2的现行、待实现、待确认状态区分，不将候选写成已上线。
+
 本文件面向四名成员的开发 Agent；必须与根 AGENTS.md 一起读取，不能用本页绕过文件归属。当前基线为 2026-12-11 的 v0.5 集中 ORM、SQLite/Milvus Lite 和五个预注册 Router。
 
 ## 1. 必须读取与检查
@@ -80,7 +82,7 @@ Milvus Lite 是可选、懒连接的向量基础，业务通过注入的连接�
 ## 7. 可复制任务开场
 
 ~~~text
-先完整读取 AGENTS.md、README、docs/team-agent-guide.md、Shared 指南和本人契约。
+先完整读取 AGENTS.md、README、docs/shared-agent-integration-v2.md、Shared 指南和本人契约。
 本次仅负责【模块】，分支【分支】，需求【任务编号/内容】。
 仅写本人 Context、Router/Schema/Service/Repository、私有资源和本人测试。
 按 docs/database-contract.md 的 v0.5 导入集中 ORM，不创建 ORM/Base/Engine/迁移。
