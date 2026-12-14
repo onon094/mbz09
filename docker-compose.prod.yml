@@ -75,6 +75,9 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
+    # 让 web 容器访问宿主机上的 Gitee WebHook 接收器（127.0.0.1:9000 所在宿主机）。
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - api
     networks:

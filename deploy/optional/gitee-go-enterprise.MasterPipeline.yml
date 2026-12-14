@@ -1,4 +1,5 @@
-# Gitee Go 2.0 流水线：master 分支推送后，在 ECS 主机组上构建并部署。
+# 仅 Gitee 企业版参考：master 分支推送后，在 ECS 主机组上构建并部署。
+# 个人仓库没有“主机管理/主机组”，不要把这个文件放回 .workflow/，请使用 WebHook 方案。
 # 使用前提：
 #   1. Gitee 仓库已开通 Gitee Go；
 #   2. 已创建主机组，标识为 mbz-ecs（或修改下面 hostGroupID）；
