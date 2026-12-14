@@ -1,4 +1,5 @@
-FROM python:3.12-slim AS base
+# 必须用 3.11：requirements 里的 asyncmy==0.2.9 没有 Python 3.12 的 Linux wheel。
+FROM python:3.11-slim AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

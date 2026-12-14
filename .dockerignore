@@ -1,0 +1,24 @@
+# Docker 构建上下文忽略清单：不要把密钥、依赖和运行产物打进镜像。
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+htmlcov
+data
+tmp
+logs
+frontend/node_modules
+frontend/dist
+api-front-dev
+.idea
+.vscode
+*.log
