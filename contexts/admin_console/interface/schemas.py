@@ -289,3 +289,85 @@ class RoleOut(BaseModel):
     role_code: str
     role_name: str
     permissions: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------- 用户增删 + 权限码（三期）
+class CreateUserRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=100)
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str | None = Field(default=None, max_length=100)
+    role_codes: list[str] = Field(default_factory=list)
+
+
+class ReplacePermissionsRequest(BaseModel):
+    permission_codes: list[str] = Field(
+        default_factory=list, description="整份替换，传空数组=清空该角色权限"
+    )
+
+
+# ---------------------------------------------------------------- FAQ（FR-032）
+class FaqItemOut(BaseModel):
+    faq_id: str
+    category: str
+    question: str
+    answer: str
+    keywords: str = ""
+    status: Literal["active", "disabled"]
+    published_rev: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+    @field_serializer("created_at", "updated_at")
+    def _ser_time(self, value: datetime) -> str:
+        return iso_z(value) or ""
+
+
+class FaqCreateRequest(BaseModel):
+    category: str = Field(default="enrollment", max_length=50)
+    question: str = Field(min_length=2, max_length=500)
+    answer: str = Field(min_length=1, max_length=8000)
+    keywords: str = Field(default="", max_length=500)
+
+
+class FaqUpdateRequest(BaseModel):
+    answer: str = Field(min_length=1, max_length=8000)
+    keywords: str = Field(default="", max_length=500)
+    category: str | None = Field(default=None, max_length=50)
+
+
+class FaqCategoryOut(BaseModel):
+    code: str
+    name: str
+
+
+class FaqRebuildOut(BaseModel):
+    published: int
+    disabled: int
+    total_chars: int
+    target_path: str
+
+
+class FaqKbStatusOut(BaseModel):
+    is_rebuilding: bool
+    total_faqs: int
+    pending_faqs: int
+    published_rev: int
+    published_at: str | None = None
+    target_path: str
+    total_chars: int
+
+
+# ---------------------------------------------------------------- 审计（ViewAuditLog）
+class AuditLogOut(BaseModel):
+    audit_id: str
+    operator_id: str
+    action: str
+    target_type: str
+    target_id: str
+    before: dict | None = None
+    after: dict | None = None
+    created_at: datetime
+
+    @field_serializer("created_at")
+    def _ser_time(self, value: datetime) -> str:
+        return iso_z(value) or ""

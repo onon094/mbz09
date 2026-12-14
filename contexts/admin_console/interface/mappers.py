@@ -5,9 +5,11 @@ from __future__ import annotations
 from ..domain.models import (
     AdminUserSummary,
     AnswerDetail,
+    AuditLogItem,
     ConversationDetail,
     ConversationSummary,
     DocumentSummary,
+    FaqItem,
     FollowUpEntry,
     LeadDetail,
     LeadSummary,
@@ -18,9 +20,11 @@ from ..domain.models import (
 )
 from .schemas import (
     AnswerDetailOut,
+    AuditLogOut,
     ConversationDetailOut,
     ConversationItemOut,
     DocumentItemOut,
+    FaqItemOut,
     FollowUpEntryOut,
     LeadDetailOut,
     LeadItemOut,
@@ -196,4 +200,31 @@ def to_role(model: RoleSummary) -> RoleOut:
         role_code=model.role_code,
         role_name=model.role_name,
         permissions=list(model.permissions),
+    )
+
+
+def to_faq_item(model: FaqItem) -> FaqItemOut:
+    return FaqItemOut(
+        faq_id=model.faq_id,
+        category=model.category,
+        question=model.question,
+        answer=model.answer,
+        keywords=model.keywords,
+        status=model.status,
+        published_rev=model.published_rev,
+        created_at=model.created_at,
+        updated_at=model.updated_at,
+    )
+
+
+def to_audit_log(model: AuditLogItem) -> AuditLogOut:
+    return AuditLogOut(
+        audit_id=model.audit_id,
+        operator_id=model.operator_id,
+        action=model.action,
+        target_type=model.target_type,
+        target_id=model.target_id,
+        before=model.before,
+        after=model.after,
+        created_at=model.created_at,
     )

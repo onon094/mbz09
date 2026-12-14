@@ -57,6 +57,9 @@ export function adaptAnswer(raw) {
       ? data.source_refs.map(adaptSourceRef).filter(Boolean)
       : [],
     created_at: data.created_at ?? null,
+    // 实际检索范围：平台课程号与知识库课程目录名是两套编号，界面要如实标注依据来源
+    kb_course_id: String(data.kb_course_id ?? ''),
+    kb_scope: String(data.kb_scope ?? 'exact'),
   }
 }
 
@@ -175,10 +178,13 @@ async function mockStream(payload, { onDelta, onDone }) {
 }
 
 export const teachingApi = {
-  /** 同步问答（流式失败时的降级路径）。 */
-  async ask({ courseId, question, conversationId = null }) {
+  /**
+   * 同步问答（流式失败时的降级路径）。
+   * `courseId` 可省略：不传即检索知识库全部课件（助教已取消选课）。
+   */
+  async ask({ courseId = null, question, conversationId = null }) {
     const data = await requestJson(API_ENDPOINTS.teaching.ask, {
-      course_id: courseId,
+      ...(courseId ? { course_id: courseId } : {}),
       question,
       conversation_id: conversationId,
     })
@@ -187,11 +193,16 @@ export const teachingApi = {
 
   /**
    * 流式问答。
-   * @param {{courseId: string, question: string, conversationId?: string|null}} payload
+   * @param {{courseId?: string|null, question: string, conversationId?: string|null}} payload
    * @param {{onDelta?: Function, onDone?: Function, signal?: AbortSignal}} handlers
    */
-  async askStream({ courseId, question, conversationId = null }, { onDelta, onDone, signal } = {}) {
-    const body = { course_id: courseId, question, conversation_id: conversationId }
+  async askStream({ courseId = null, question, conversationId = null }, { onDelta, onDone, signal } = {}) {
+    // 不传 course_id：后端按「全知识库」检索
+    const body = {
+      ...(courseId ? { course_id: courseId } : {}),
+      question,
+      conversation_id: conversationId,
+    }
 
     if (isMockEnabled() && isMockedKey(STREAM_MOCK_KEY)) {
       await mockStream(body, { onDelta, onDone })

@@ -82,7 +82,7 @@ class ChunkVectorStorePort(Protocol):
         self,
         query_embedding: list[float],
         *,
-        course_id: str,
+        course_id: str | None,
         published_versions: dict[str, int],
         top_k: int,
     ) -> list[RetrievedChunk]: ...
@@ -96,7 +96,7 @@ class KeywordRetrieverPort(Protocol):
         self,
         query: str,
         *,
-        course_id: str,
+        course_id: str | None,
         published_versions: dict[str, int],
         top_k: int,
     ) -> list[RetrievedChunk]: ...
@@ -122,6 +122,8 @@ class DocumentRepositoryPort(Protocol):
     """课件文档元数据仓储端口。"""
 
     async def list_ready_by_course(self, course_id: str) -> list[DocumentRecord]: ...
+
+    async def list_ready_all(self) -> list[DocumentRecord]: ...
 
     async def get_by_id(self, document_id: str) -> DocumentRecord | None: ...
 
@@ -167,7 +169,7 @@ class ConversationHistoryPort(Protocol):
         self,
         *,
         user_id: str,
-        course_id: str,
+        course_id: str | None,
         conversation_id: str | None,
         user_message: str,
         assistant_message: str,

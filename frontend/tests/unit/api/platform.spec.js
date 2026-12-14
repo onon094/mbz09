@@ -149,8 +149,11 @@ describe('平台客户端契约', () => {
     })
   })
 
-  it('已存 token 时自动注入请求头 token', async () => {
-    authStorage.setToken('tk-abc')
+  it('只注入平台凭证，绝不把本站 JWT 发给平台', async () => {
+    // 本站 JWT 与平台 token 是两套凭证；混用会让平台把 JWT 判为过期，
+    // 进而触发一次「清空会话」，把正常登录的用户踢下线。
+    authStorage.setToken('jwt-for-our-backend')
+    authStorage.setPlatformToken('tk-abc')
     const calls = stubResponse({ success: true, code: 20000, data: { userInfo: null } })
 
     await platformApi.member()
@@ -158,12 +161,14 @@ describe('平台客户端契约', () => {
     expect(calls[0].headers.token).toBe('tk-abc')
   })
 
-  it('会话失效（20081）会清空本地凭证', async () => {
-    authStorage.setToken('tk-expired')
+  it('平台会话失效只清平台凭证，本站登录态保留', async () => {
+    authStorage.setToken('jwt-still-valid')
+    authStorage.setPlatformToken('tk-expired')
     stubResponse({ success: false, code: 20081, message: '登录已过期' })
 
     await expect(platformApi.member()).rejects.toMatchObject({ code: 20081 })
-    expect(authStorage.getToken()).toBeNull()
+    expect(authStorage.getPlatformToken()).toBeNull()
+    expect(authStorage.getToken()).toBe('jwt-still-valid')
   })
 
   it('HTTP 405 给出可读提示，而不是裸露状态码', async () => {

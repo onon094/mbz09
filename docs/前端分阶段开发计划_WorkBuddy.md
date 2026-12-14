@@ -81,7 +81,7 @@
 ### 3.4 API 层与 Mock 隔离
 - 页面只调用统一 services/api 方法；真实 Axios 客户端集中管理 baseURL、超时、错误映射、认证、401/403/429；Vite dev proxy 仅开发使用，正式接口接入走本系统后端。
 - api/ 按 auth、learning、sales、teaching、practice、analytics、admin、conversation 分文件；**不设 courses.js**（课程浏览已移除，课程数据只作为学习与助教的上下文存在）。数据差异集中 adapters/ 转换，不在组件散布外部字段猜测。
-- mocks/ 保存明确虚构的 fixtures、异步响应和错误场景。VITE_API_MODE=mock|real（默认开发 mock），支持按模块显式切换；真实模式禁止失败后悄悄回退 Mock。生产构建默认 real，且禁止 Mock 认证与权益。
+- mocks/ 保存明确虚构的 fixtures、异步响应和错误场景。VITE_API_MODE=mock|real（**默认 real**，联调真实后端；离线演示才显式写 mock），支持按模块显式切换；真实模式禁止失败后悄悄回退 Mock。生产构建默认 real，且禁止 Mock 认证与权益。
 - 演示数据明显标注；不混用 Mock 用户和真实接口，不把 API Key 或外部服务秘密写入 VITE_ 变量。
 - 当前 frontend 分支不实现后端代理。原平台登录映射、权益验证、课程/视频代理均由后端实现；前端只消费本系统端点，端点集中在 frontend/src/config/endpoints.js，后端定稿后只改该文件。
 

@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { authStorage } from '@/api/authStorage'
 import { COURSE_STATUS, learningApi } from '@/api'
 
 /**
@@ -65,6 +66,7 @@ export const useLearningStore = defineStore('learning', {
 
       try {
         const result = await learningApi.listCourses({
+          authorized: Boolean(authStorage.getToken()),
           status: this.filters.status,
           keyword: this.filters.keyword,
           page: this.page,
@@ -79,6 +81,7 @@ export const useLearningStore = defineStore('learning', {
         this.loaded = true
       } catch (error) {
         if (seq !== this.requestSeq) return
+        this.loaded = false
         this.error = error
         this.items = []
         this.total = 0

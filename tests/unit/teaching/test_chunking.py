@@ -92,3 +92,15 @@ def test_chunking_ignores_pure_number_noise_and_strips_bold_headings():
     anchors = extract_anchors(md)
     assert anchors[0].heading_path == ("1. 知识图谱",)
     assert anchors[1].heading_path == ("1. 知识图谱", "1.1 简介")
+
+
+def test_bm25_tokenizer_drops_single_cjk_chars():
+    """中文单字会把 BM25 的区分度拉平（实测「今天天气怎么样」得分高于「过拟合是什么」）。"""
+    from contexts.teaching_assistant.infrastructure.bm25_retriever import tokenize_for_bm25
+
+    tokens = tokenize_for_bm25("过拟合 dropout")
+    assert "过拟合" not in tokens  # 中文按二元组，不切三元词
+    assert "过拟" in tokens and "拟合" in tokens
+    assert "dropout" in tokens
+    # 单字不再进入词表
+    assert "过" not in tokens and "拟" not in tokens

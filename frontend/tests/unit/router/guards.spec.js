@@ -97,6 +97,14 @@ describe('路由守卫（体验层，真实权限由后端校验）', () => {
     expect(router.currentRoute.value.name).toBe('home')
   })
 
+  it('平台会话过期允许重新登录且保留本站会话', async () => {
+    const auth = useAuthStore()
+    auth.applyMockLogin(ROLE.STUDENT)
+    await router.push('/login?reauth=1&redirect=/learning')
+    expect(router.currentRoute.value.name).toBe('login')
+    expect(auth.isAuthenticated).toBe(true)
+  })
+
   it('未知路径落到 404', async () => {
     await router.push('/no-such-page')
     expect(router.currentRoute.value.name).toBe('not-found')

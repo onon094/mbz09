@@ -13,7 +13,7 @@ from shared.infrastructure.db.models.practice import (
     PracticeQuestion,
     PracticeSession,
 )
-from shared.infrastructure.db.models.sales import CrmLead
+from shared.infrastructure.db.models.sales import CrmLead, SalesFaq
 from shared.infrastructure.db.models.teaching import KnowledgeDocument
 
 __all__ = [
@@ -26,6 +26,7 @@ __all__ = [
     "PracticeQuestion",
     "PracticeAnswer",
     "CrmLead",
+    "SalesFaq",
     "KnowledgeDocument",
     "ConversationMessage",
 ]

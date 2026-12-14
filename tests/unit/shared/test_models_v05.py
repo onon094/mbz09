@@ -23,11 +23,17 @@ def dictionary():
     return result
 
 
+#: v0.6 数据字典之后新增的表（由独立测试约束，不参与 98 列基线对照）
+POST_V06_TABLES = {"sales_faq"}
+
+
 def test_all_98_columns_match_dictionary():
     expected = dictionary()
     assert len(expected) == 11
-    assert set(Base.metadata.tables) == set(expected)
-    assert sum(len(t.columns) for t in Base.metadata.tables.values()) == 98
+    # 字典是 v0.6 的 11 张核心表；后续新增表不改变既有列基线，避免字典被无声改写。
+    assert set(Base.metadata.tables) - POST_V06_TABLES == set(expected)
+    v06_tables = [t for n, t in Base.metadata.tables.items() if n not in POST_V06_TABLES]
+    assert sum(len(t.columns) for t in v06_tables) == 98
     for name, fields in expected.items():
         table = Base.metadata.tables[name]
         assert set(table.columns.keys()) == set(fields), name
@@ -112,8 +118,29 @@ def test_required_indexes_exactly_match_v06():
             ("user_id", "source", "create_time"),
             ("visitor_id", "source", "create_time"),
         },
+        "sales_faq": {("category", "status")},
     }
     for name, table in Base.metadata.tables.items():
         assert {tuple(c.name for c in index.columns) for index in table.indexes} == expected.get(
             name, set()
         )
+
+
+def test_sales_faq_table_shape():
+    """v0.7 新增：sales_faq 只承载 FAQ 词条，不复制业务表职责。"""
+    table = Base.metadata.tables["sales_faq"]
+    assert set(table.columns.keys()) == {
+        "faq_id",
+        "category",
+        "question",
+        "answer",
+        "keywords",
+        "status",
+        "published_rev",
+        "created_at",
+        "updated_at",
+    }
+    assert table.c.faq_id.primary_key
+    assert table.c.faq_id.type.length == 32
+    assert isinstance(table.c.answer.type, Text)
+    assert isinstance(table.c.created_at.type, UTCDateTime)

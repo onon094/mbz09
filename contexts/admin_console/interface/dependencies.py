@@ -14,9 +14,12 @@ from shared.common.exception.errors import UnauthorizedError
 from shared.infrastructure.web.dependencies import get_current_user, get_db, get_http_client
 
 from ..application.config import DEFAULT_CONFIG, AdminConfig
+from ..infrastructure.audit_log import SqlAuditLogRepository
 from ..infrastructure.conversation_repository import SqlConversationReadRepository
 from ..infrastructure.document_repository import SqlDocumentReadRepository
 from ..infrastructure.document_storage import LocalDocumentStorage
+from ..infrastructure.faq_publisher import MarkdownFaqPublisher
+from ..infrastructure.faq_repository import SqlFaqRepository
 from ..infrastructure.indexing_adapter import UnavailableIndexingAdapter
 from ..infrastructure.lead_write_local import UnavailableLeadWriteAdapter
 from ..infrastructure.practice_repository import SqlPracticeReadRepository
@@ -75,6 +78,22 @@ async def get_user_repository(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> SqlUserAdminRepository:
     return SqlUserAdminRepository(session)
+
+
+async def get_faq_repository(
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> SqlFaqRepository:
+    return SqlFaqRepository(session)
+
+
+async def get_audit_repository(
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> SqlAuditLogRepository:
+    return SqlAuditLogRepository(session)
+
+
+def get_faq_publisher(config: ConfigDep) -> MarkdownFaqPublisher:
+    return MarkdownFaqPublisher(config.sales_faq_path)
 
 
 async def get_lead_writer() -> UnavailableLeadWriteAdapter:
@@ -154,3 +173,6 @@ OperatorDep = Annotated[str, Depends(get_operator_id)]
 StorageDep = Annotated[LocalDocumentStorage, Depends(get_document_storage)]
 TeachingKbDep = Annotated[HttpTeachingKbAdapter, Depends(get_teaching_kb)]
 UserRepoDep = Annotated[SqlUserAdminRepository, Depends(get_user_repository)]
+FaqRepoDep = Annotated[SqlFaqRepository, Depends(get_faq_repository)]
+FaqPublisherDep = Annotated[MarkdownFaqPublisher, Depends(get_faq_publisher)]
+AuditRepoDep = Annotated[SqlAuditLogRepository, Depends(get_audit_repository)]

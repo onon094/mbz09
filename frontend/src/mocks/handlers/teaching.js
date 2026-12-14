@@ -13,8 +13,8 @@ import {
  * 自己切片回调 onDelta，页面交互与真实流一致，但不伪造别的数据。
  */
 export const teachingHandlers = {
+  // course_id 可选：不传即「全知识库答疑」（与真实后端一致）
   async 'teaching/ask'({ data } = {}) {
-    if (!data?.course_id) throw mockError(422, 'VALIDATION_ERROR', '缺少 course_id')
     if (!String(data?.question ?? '').trim()) {
       throw mockError(422, 'VALIDATION_ERROR', '问题不能为空')
     }
@@ -22,7 +22,6 @@ export const teachingHandlers = {
   },
 
   async 'teaching/askStream'({ data } = {}) {
-    if (!data?.course_id) throw mockError(422, 'VALIDATION_ERROR', '缺少 course_id')
     if (!String(data?.question ?? '').trim()) {
       throw mockError(422, 'VALIDATION_ERROR', '问题不能为空')
     }

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 
 from contexts.teaching_assistant.domain.models import DocumentChunk, RetrievedChunk
 from shared.infrastructure.vectorstore.client import MilvusConnection
@@ -11,15 +12,21 @@ def _escape_expr_str(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _build_version_filter(course_id: str, published_versions: dict[str, int]) -> str:
-    safe_course = _escape_expr_str(course_id)
+def _build_version_filter(course_id: str | None, published_versions: dict[str, int]) -> str:
+    """构造版本过滤表达式。
+
+    `course_id` 为 None 表示「全知识库检索」（助教已取消课程选择），此时不再限制课程。
+    """
     if not published_versions:
-        return f'course_id == "{safe_course}" and document_version < 0'
+        return 'document_version < 0'
     clauses = [
         f'(document_id == "{_escape_expr_str(doc_id)}" and document_version == {int(ver)})'
         for doc_id, ver in published_versions.items()
     ]
-    return f'course_id == "{safe_course}" and (' + " or ".join(clauses) + ")"
+    version_expr = " or ".join(clauses)
+    if course_id is None:
+        return f"({version_expr})"
+    return f'course_id == "{_escape_expr_str(course_id)}" and ({version_expr})'
 
 
 class MilvusChunkStore:
@@ -60,10 +67,15 @@ class MilvusChunkStore:
         schema.add_field("page_number", DataType.INT64)
         schema.add_field("embedding", DataType.FLOAT_VECTOR, dim=dim)
 
+        # Windows 下 Lite 的 AUTOINDEX 可能在 FAISS 后台建图时崩溃。
+        # 小型本地库用精确检索；不修改现有集合或远程索引。
+        local_windows = sys.platform == "win32" and not self._connection.settings.milvus_uri.startswith(
+            ("http://", "https://")
+        )
         index_params = client.prepare_index_params()
         index_params.add_index(
             field_name="embedding",
-            index_type="AUTOINDEX",
+            index_type="FLAT" if local_windows else "AUTOINDEX",
             metric_type="COSINE",
         )
         client.create_collection(
@@ -141,7 +153,7 @@ class MilvusChunkStore:
         self,
         client,
         query_embedding: list[float],
-        course_id: str,
+        course_id: str | None,
         published_versions: dict[str, int],
         top_k: int,
     ) -> list[RetrievedChunk]:
@@ -198,7 +210,7 @@ class MilvusChunkStore:
         self,
         query_embedding: list[float],
         *,
-        course_id: str,
+        course_id: str | None,
         published_versions: dict[str, int],
         top_k: int,
     ) -> list[RetrievedChunk]:

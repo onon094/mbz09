@@ -526,6 +526,33 @@ async def test_real_create_app_wiring_with_alembic_and_milvus_lite(
             assert ask2.status_code == 200
             assert ask2.json()["from_cache"] is True
 
+            # 实际前端不传课程。验证默认全库路径能跨请求、跨 HTTP/SSE 命中，
+            # 并确认命中/闲聊时不再调用向量化。
+            global_reply = await client.post(
+                "/api/v1/teaching/ask", headers=stu_h, json={"question": "多头注意力有什么作用？"}
+            )
+            assert global_reply.json()["kb_scope"] == "all"
+            assert not global_reply.json()["from_cache"]
+
+            async def unexpected_embedding(*args):
+                pytest.fail("缓存命中或闲聊时不应进行向量化")
+
+            monkeypatch.setattr(OpenAICompatibleEmbeddingAdapter, "embed_texts", unexpected_embedding)
+            stream = await client.post(
+                "/api/v1/teaching/ask/stream",
+                headers=stu_h,
+                json={
+                    "question": "多头注意力有什么作用?",
+                    "conversation_id": global_reply.json()["conversation_id"],
+                },
+            )
+            assert "event: done" in stream.text and '"from_cache": true' in stream.text
+            greeting = await client.post(
+                "/api/v1/teaching/ask", headers=stu_h, json={"question": "你好"}
+            )
+            assert greeting.json()["kb_scope"] == "skipped"
+            assert greeting.json()["source_refs"] == []
+
             # 点击溯源读取 Markdown 与锚点
             doc_res = await client.get(f"/api/v1/teaching/documents/{doc_id}/content", headers=stu_h)
             assert doc_res.status_code == 200

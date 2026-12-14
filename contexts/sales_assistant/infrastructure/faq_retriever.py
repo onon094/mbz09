@@ -56,15 +56,36 @@ _RELATIVE_KEEP_RATIO = 0.7
 
 
 class LocalFaqRetriever:
-    """本地 FAQ 检索器：按用户问题和 FAQ 的用字重合度打分。"""
+    """本地 FAQ 检索器：按用户问题和 FAQ 的用字重合度打分。
+
+    热加载：后台 `POST /admin/faqs/rebuild` 会原子重写 faq.md。这里在每次检索前比对
+    文件 mtime，变化就重新解析，因此后台改完 FAQ 不需要重启服务，也不会读到半截文件
+    （发布器用临时文件 + os.replace 落盘）。
+    """
 
     def __init__(self, faq_path: Path | None = None, score_threshold: float = SCORE_THRESHOLD) -> None:
         self.score_threshold = score_threshold
+        self._path = Path(faq_path or _FAQ_PATH)
+        self._mtime: float | None = None
         # 每一项是 (FAQ 条目, 这条 FAQ 的“匹配文本”)。匹配文本 = 问题 + 关键词，都是整理过的形式
         self._items: list[tuple[FaqEntry, str]] = []
-        for entry, keywords in self._load(faq_path or _FAQ_PATH):
+        self._reload(force=True)
+
+    def _reload(self, *, force: bool = False) -> None:
+        try:
+            mtime = self._path.stat().st_mtime
+        except OSError:
+            # 文件缺失时保留已有内容（首次则为空），不影响服务启动
+            if force:
+                self._items = []
+            return
+        if not force and self._mtime == mtime:
+            return
+        self._items = []
+        for entry, keywords in self._load(self._path):
             match_text = self._normalize(f"{entry.question} {keywords}")
             self._items.append((entry, match_text))
+        self._mtime = mtime
 
     @staticmethod
     def _load(path: Path) -> list[tuple[FaqEntry, str]]:
@@ -151,6 +172,7 @@ class LocalFaqRetriever:
 
     def search(self, question: str, top_k: int = 3) -> list[FaqEntry]:
         """找出最相关的几条 FAQ（分数达到阈值的才返回，按分数从高到低）。"""
+        self._reload()
         scored: list[FaqEntry] = []
         for entry, match_text in self._items:
             score = self._score(question, match_text)

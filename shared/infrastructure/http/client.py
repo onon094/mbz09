@@ -1,6 +1,7 @@
 """Reusable HTTPX pool. Only safe methods retry by default."""
 
 import asyncio
+import contextlib
 
 import httpx
 
@@ -8,13 +9,17 @@ from shared.common.exception.errors import ExternalServiceError
 
 
 class HTTPClient:
-    def __init__(self, *, timeout=10, max_retries=2, client=None, base_url="", headers=None):
+    def __init__(
+        self, *, timeout=10, max_retries=2, client=None, base_url="", headers=None, direct_origin=""
+    ):
         self.max_retries = max_retries
         self._owned = client is None
         self.client = client or httpx.AsyncClient(
             timeout=timeout,
             base_url=base_url,
             headers=headers,
+            # 仅指定源使用默认连接池，其他地址沿用 HTTPX 的代理规则。
+            mounts={direct_origin: None} if direct_origin else None,
             limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
         )
 
@@ -51,5 +56,10 @@ class HTTPClient:
         return await self.request_json("POST", url, **kwargs)
 
     async def aclose(self):
-        if self._owned:
+        if not self._owned:
+            return
+        # 事件循环已关闭时（进程退出 / 测试 teardown 顺序不定）httpx 会在
+        # call_soon 阶段抛 RuntimeError: Event loop is closed。
+        # 连接最终由操作系统回收，这里不需要让它把进程/测试打断。
+        with contextlib.suppress(RuntimeError):
             await self.client.aclose()

@@ -24,7 +24,10 @@ class OpenAICompatibleEmbeddingAdapter:
         self._model = model
         self._dimensions = dimensions
         self._timeout = timeout
-        self._batch_size = max(1, batch_size)
+        # 兼容多数国内兼容接口的硬限制：单次 input 不能超过 10 条
+        # （实测 text-embedding-v4 传 16 会返回 400 InvalidParameter: batch size invalid）。
+        # 这里做上限收敛，避免上游配置写大后整条知识库重建直接失败。
+        self._batch_size = max(1, min(int(batch_size), 10))
         self._client = client
 
     def _get_client(self) -> AsyncOpenAI:

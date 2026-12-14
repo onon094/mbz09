@@ -123,6 +123,47 @@ describe('课程页', () => {
     expect(wrapper.text()).toContain('清除筛选')
   })
 
+  it('游客观看公开课程时给出登录入口，而不是报错', async () => {
+    const wrapper = mountPage()
+    await settle()
+
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('登录后可看到已授权的课程')
+  })
+
+  it('401 时引导去登录，不再说成「平台不可达」', async () => {
+    vi.spyOn(learningApi, 'listCourses').mockRejectedValueOnce({
+      code: 'UNAUTHORIZED',
+      message: '未登录或登录已失效',
+      status: 401,
+    })
+
+    const wrapper = mountPage()
+    await settle()
+
+    const alert = wrapper.find('[role="alert"]')
+    expect(alert.exists()).toBe(true)
+    expect(alert.text()).toContain('需要登录后查看')
+    expect(alert.text()).toContain('去登录')
+    expect(alert.text()).not.toContain('可能暂时不可达')
+  })
+
+  it('平台会话过期时提示重新登录平台，本站会话不清空', async () => {
+    vi.spyOn(learningApi, 'listCourses').mockRejectedValueOnce({
+      code: 'PLATFORM_SESSION_EXPIRED',
+      message: '平台登录状态已失效，请重新登录',
+      status: 401,
+    })
+
+    const wrapper = mountPage()
+    await settle()
+
+    const alert = wrapper.find('[role="alert"]')
+    expect(alert.exists()).toBe(true)
+    expect(alert.text()).toContain('老师平台会话已过期')
+    expect(alert.text()).toContain('去登录')
+  })
+
   it('请求失败时展示错误态与重试，不静默降级', async () => {
     vi.spyOn(learningApi, 'listCourses').mockRejectedValueOnce({
       code: 'UPSTREAM_ERROR',

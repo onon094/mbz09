@@ -1,15 +1,15 @@
-import { LEARNING_ENDPOINTS, PLATFORM_LIVE } from '@/config/endpoints'
+import { isMockEnabled } from '@/mocks'
+import { LEARNING_ENDPOINTS } from '@/config/endpoints'
 import { pickCourseTheme } from '@/utils/theme'
-import { platformApi, stripHtml } from './platform'
+import { stripHtml } from './platform'
 
 import request from './client'
+import { courseSource } from './courseSource'
 
 /**
  * 课程与学习接口。
  *
- * 两种数据来源（由 config/endpoints.js 的 PLATFORM_LIVE 决定）：
- * 1. live：直连老师平台 `POST /eduservice/coursefront/getFrontCourseList/{page}/{size}/{subjectId}`；
- * 2. mock / 后端代理：走本系统 request。
+ * 游客浏览公开目录，登录后只读当前账号的授权列表。两者都由本站后端代理。
  *
  * 平台字段与前端模型的差异全部收敛在下面的 adapt 函数，组件只消费前端模型。
  *
@@ -150,49 +150,41 @@ function filterByKeyword(items, keyword) {
 export const learningApi = {
   /**
    * 课程列表。
-   * live：直连平台，支持页码与每页条数；关键词过滤在前端完成（平台无该参数）。
-   * @param {{page?: number, pageSize?: number, keyword?: string, subjectId?: string|null}} query
+   * authorized=true 时仅请求当前账号的授权课程；平台不支持搜索，关键词仅过滤当前页。
    */
   async listCourses(query = {}) {
     const page = query.page || 1
     const pageSize = query.pageSize || 12
 
-    if (PLATFORM_LIVE) {
-      const result = await platformApi.coursePage({ page, size: pageSize, subjectId: query.subjectId })
-      return {
-        items: filterByKeyword(result.items, query.keyword),
-        page: result.page,
-        pageSize: result.pageSize,
-        total: result.total,
-        pages: result.pages,
-        counts: null,
+    if (isMockEnabled()) {
+      const params = {
+        status: query.status || 'all',
+        keyword: query.keyword || '',
+        page,
+        page_size: pageSize,
       }
+      return request
+        .get(LEARNING_ENDPOINTS.courses, { params, mockKey: 'learning/courses' })
+        .then(adaptCourseList)
     }
 
-    const params = {
-      status: query.status || 'all',
-      keyword: query.keyword || '',
-      page,
-      page_size: pageSize,
-    }
-    return request
-      .get(LEARNING_ENDPOINTS.courses, { params, mockKey: 'learning/courses' })
-      .then(adaptCourseList)
+    const path = query.authorized ? LEARNING_ENDPOINTS.courses : '/learning/catalog'
+    const params = { page, page_size: pageSize }
+    if (!query.authorized && query.subjectId) params.subject_id = query.subjectId
+    const data = await request.get(path, { params })
+    const result = adaptCourseList(data)
+    return { ...result, items: filterByKeyword(result.items, query.keyword) }
   },
 
-  /**
-   * 课程详情。
-   *
-   * 平台没有「按 ID 取单个课程」的端点，只能从列表中定位：
-   * 这里用较大的 size 拉一页（实测总量 38 门，单页足够覆盖）再按 ID 匹配。
-   * 章节与视频接口未提供，因此 chapters 恒为空数组，页面据此给出待接入提示。
-   */
-  async getCourse(courseId) {
+  /** 详情与列表使用相同范围，已登录账号不能从公开目录补齐。 */
+  async getCourse(courseId, { authorized = false } = {}) {
     const id = String(courseId)
 
-    if (PLATFORM_LIVE) {
-      const page = await platformApi.coursePage({ page: 1, size: 200 })
-      const found = page.items.find((item) => item.id === id)
+    if (!isMockEnabled()) {
+      const items = authorized
+        ? (await courseSource.authorizedCourses()).map(adaptCourse)
+        : adaptCourseList(await request.get('/learning/catalog', { params: { page: 1, page_size: 200 } })).items
+      const found = items.find((item) => item.id === id)
       if (!found) {
         const error = new Error('课程不存在或你已没有该课程的访问权限')
         error.code = 'NOT_FOUND'
@@ -200,7 +192,7 @@ export const learningApi = {
         error.__normalized = true
         throw error
       }
-      return adaptCourse(found)
+      return found
     }
 
     return request

@@ -69,3 +69,9 @@ tmp/
 /data/indexes/
 
 .workbuddy/
+
+# 运行期生成物（可由脚本重建，不入库）
+.pytest_tmp/
+data/vector.db
+uploads/
+contexts/sales_assistant/data/faq.md.state.json

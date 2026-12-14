@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { courseSource, learningApi, request } from '@/api'
+import { useAuthStore, useLearningStore } from '@/stores'
 
 import { COURSE_STATUS, adaptCourse, adaptCourseList } from '@/api/learning'
+
+vi.mock('@/mocks', async (load) => ({ ...(await load()), isMockEnabled: () => false }))
 
 /** 后端风格的一条原始课程（snake_case，模拟原平台经代理后的返回）。 */
 function rawCourse(overrides = {}) {
@@ -202,5 +208,64 @@ describe('分页响应归一', () => {
   it('空响应返回空列表而不是抛错', () => {
     expect(adaptCourseList({}).items).toEqual([])
     expect(adaptCourseList(null).items).toEqual([])
+  })
+})
+
+describe('平台课程授权隔离', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    localStorage.clear()
+  })
+
+  function login(id) {
+    useAuthStore().setSession({ user: { userId: id }, token: 'session-' + id })
+  }
+
+  it('游客看公开目录，登录和换号必须重取授权，过时响应不能覆盖新账号', async () => {
+    const store = useLearningStore()
+    const get = vi.spyOn(request, 'get').mockResolvedValueOnce({ items: [{ id: 'public' }] })
+    await store.fetchCourses()
+    expect(get.mock.calls[0][0]).toBe('/learning/catalog')
+    expect(store.items[0].id).toBe('public')
+    login('A')
+    expect(store.items).toEqual([])
+    let finish
+    get.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const slow = store.fetchCourses()
+    login('B')
+    get.mockResolvedValueOnce({ items: [{ id: 'B' }] })
+    await store.fetchCourses()
+    finish({ items: [{ id: 'A' }] })
+    await slow
+    expect(get.mock.calls.slice(1).map(([url]) => url)).toEqual(['/learning/courses', '/learning/courses'])
+    expect(store.items.map(({ id }) => id)).toEqual(['B'])
+    useAuthStore().handleUnauthorized()
+    expect(store.items).toEqual([])
+  })
+
+  it('练习与考试不混入知识库，空列表和平台过期是两种结果', async () => {
+    const get = vi.spyOn(request, 'get').mockResolvedValueOnce({ items: [] })
+    expect(await courseSource.myCourses()).toEqual([])
+    expect(get).toHaveBeenCalledTimes(1)
+    const expired = { code: 'PLATFORM_SESSION_EXPIRED', status: 401 }
+    get.mockRejectedValueOnce(expired)
+    await expect(courseSource.myCourses()).rejects.toEqual(expired)
+  })
+
+  it('练习和登录后的详情可以读取第二页，未授权课程不能从公开目录补齐', async () => {
+    login('A')
+    const get = vi.spyOn(request, 'get').mockImplementation(async (path, config) => {
+      expect(path).toBe('/learning/courses')
+      return { items: [{ id: String(config.params.page) }], pages: 2 }
+    })
+    expect((await courseSource.myCourses()).map(({ id }) => id)).toEqual(['1', '2'])
+    expect((await learningApi.getCourse('2', { authorized: true })).id).toBe('2')
+    await expect(learningApi.getCourse('public', { authorized: true })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(get).toHaveBeenCalledTimes(6)
   })
 })

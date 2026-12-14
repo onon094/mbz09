@@ -138,6 +138,40 @@ class SqlUserAdminRepository:
         codes = (await self._session.execute(select(SysRole.role_code))).scalars().all()
         return frozenset(codes)
 
+    async def get_role(self, role_id: str) -> RoleSummary | None:
+        role = await self._session.get(SysRole, role_id)
+        if role is None:
+            # 允许用 role_code 直接定位，便于前端少存一层映射
+            role = await self._session.scalar(
+                select(SysRole).where(SysRole.role_code == role_id)
+            )
+        if role is None:
+            return None
+        perms = (
+            await self._session.execute(
+                select(SysRolePermission.permission_code).where(
+                    SysRolePermission.role_id == role.role_id
+                )
+            )
+        ).scalars().all()
+        return RoleSummary(
+            role_id=role.role_id,
+            role_code=role.role_code,
+            role_name=role.role_name,
+            permissions=tuple(sorted(perms)),
+        )
+
+    async def known_permission_codes(self) -> frozenset[str]:
+        from ..application.authorize import ALL_PERMISSIONS
+
+        return frozenset(ALL_PERMISSIONS)
+
+    async def username_exists(self, username: str) -> bool:
+        found = await self._session.scalar(
+            select(SysUser.user_id).where(SysUser.username == username)
+        )
+        return found is not None
+
     # ---------------------------------------------------------------- 写
     async def update_status(self, user_id: str, status: str) -> None:
         await self._session.execute(
@@ -172,4 +206,47 @@ class SqlUserAdminRepository:
             if role_id is None:
                 continue
             self._session.add(SysUserRole(user_id=user_id, role_id=role_id))
+        await self._session.flush()
+
+    async def create_user(
+        self,
+        *,
+        username: str,
+        display_name: str | None,
+        password_hash: str | None,
+        role_codes: Sequence[str],
+    ) -> str:
+        user = SysUser(
+            username=username,
+            display_name=display_name,
+            password_hash=password_hash,
+            status="active",
+        )
+        self._session.add(user)
+        await self._session.flush()
+        if role_codes:
+            await self.replace_roles(user.user_id, role_codes)
+        return user.user_id
+
+    async def delete_user(self, user_id: str) -> None:
+        """物理删除用户及其角色绑定。
+
+        operation_log.operator_id / crm_lead.sales_user_id 有外键约束，
+        有历史操作的账号不允许删除（由数据库拒绝），避免审计链断裂。
+        """
+        await self._session.execute(delete(SysUserRole).where(SysUserRole.user_id == user_id))
+        await self._session.execute(delete(SysUser).where(SysUser.user_id == user_id))
+        await self._session.flush()
+
+    async def replace_role_permissions(
+        self, role_id: str, permission_codes: Sequence[str]
+    ) -> None:
+        """整份替换角色权限码（幂等）。"""
+        await self._session.execute(
+            delete(SysRolePermission).where(SysRolePermission.role_id == role_id)
+        )
+        for code in permission_codes:
+            self._session.add(
+                SysRolePermission(role_id=role_id, permission_code=code)
+            )
         await self._session.flush()

@@ -1,6 +1,7 @@
 """统一真实 LLM 调用：只封装 SDK、配置、异常和连接生命周期。"""
 
 import asyncio
+import contextlib
 import logging
 import math
 from threading import Lock
@@ -142,11 +143,18 @@ class LLMClient:
             self._sync_client = None
 
     async def aclose(self):
-        """应用退出时释放自建连接池，关闭同步池的操作放到线程。"""
+        """应用退出时释放自建连接池，关闭同步池的操作放到线程。
+
+        事件循环可能已被关闭（pytest 每个用例一个 loop、进程退出等），
+        httpx 的 aclose 会因此抛 `RuntimeError: Event loop is closed`。
+        连接由内核回收，此处吞掉该异常以免打断退出流程。
+        """
         if self._client is not None and self._owned_async:
-            await self._client.close()
-            self._client = None
-        await asyncio.to_thread(self.close)
+            client, self._client = self._client, None
+            with contextlib.suppress(RuntimeError):
+                await client.close()
+        with contextlib.suppress(RuntimeError):
+            await asyncio.to_thread(self.close)
 
 
 _client: LLMClient | None = None

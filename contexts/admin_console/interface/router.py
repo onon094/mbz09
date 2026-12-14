@@ -20,31 +20,46 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Query, UploadFile
+from fastapi import APIRouter, File, Form, Query, Response, UploadFile
 
 from ..application import (
     AddFollowUp,
     AssignUserRoles,
+    CreateFaq,
+    CreateUser,
+    DeleteFaq,
+    DeleteUser,
     GetConversation,
+    GetFaq,
+    GetFaqKbStatus,
     GetKbStatus,
     GetLead,
     GetPracticeAnswers,
+    ListAuditLogs,
     ListConversations,
     ListDocuments,
+    ListFaqCategories,
+    ListFaqs,
     ListLeads,
     ListPracticeSessions,
     ListQuestions,
     ListRoles,
     ListUsers,
+    RebuildFaq,
     RebuildKnowledgeBase,
+    ReplaceRolePermissions,
     TriggerIndexing,
+    UpdateFaq,
     UpdateUserStatus,
     UploadDocument,
 )
 from ..domain.error import AdminError
 from .dependencies import (
+    AuditRepoDep,
     ConversationRepoDep,
     DocumentRepoDep,
+    FaqPublisherDep,
+    FaqRepoDep,
     IndexingDep,
     LeadRepoDep,
     LeadWriterDep,
@@ -61,9 +76,11 @@ from .errors import translate
 from .mappers import (
     page_payload,
     to_answer_detail,
+    to_audit_log,
     to_conversation_detail,
     to_conversation_item,
     to_document_item,
+    to_faq_item,
     to_follow_up_entry,
     to_lead_detail,
     to_lead_item,
@@ -75,9 +92,17 @@ from .mappers import (
 from .schemas import (
     AnswerDetailOut,
     AssignRolesRequest,
+    AuditLogOut,
     ConversationDetailOut,
     ConversationItemOut,
+    CreateUserRequest,
     DocumentItemOut,
+    FaqCategoryOut,
+    FaqCreateRequest,
+    FaqItemOut,
+    FaqKbStatusOut,
+    FaqRebuildOut,
+    FaqUpdateRequest,
     FollowUpRequest,
     FollowUpResultOut,
     IndexingAcceptedOut,
@@ -89,6 +114,7 @@ from .schemas import (
     PageOut,
     PracticeSessionItemOut,
     QuestionItemOut,
+    ReplacePermissionsRequest,
     RoleOut,
     UpdateUserStatusRequest,
     UploadResultOut,
@@ -348,8 +374,11 @@ async def trigger_all_indexing(
 )
 async def upload_document(
     granted: PermissionsDep,
+    operator_id: OperatorDep,
     storage: StorageDep,
     kb: TeachingKbDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
     file: Annotated[UploadFile, File(description="仅支持 .md")],
     course_id: Annotated[str, Form(description="外部课程 ID")],
     title: Annotated[str | None, Form()] = None,
@@ -365,7 +394,21 @@ async def upload_document(
             title=title,
             force=force,
         )
+        await audit.append(
+            operator_id=operator_id,
+            action="document.upload",
+            target_type="knowledge_document",
+            target_id=uploaded.file_path,
+            before=None,
+            after={
+                "course_id": uploaded.course_id,
+                "file_path": uploaded.file_path,
+                "size_bytes": uploaded.size_bytes,
+            },
+        )
+        await uow.commit()
     except AdminError as exc:
+        await uow.rollback()
         raise translate(exc) from exc
     return UploadResultOut(
         course_id=uploaded.course_id,
@@ -463,12 +506,14 @@ async def update_user_status(
     user_id: str,
     payload: UpdateUserStatusRequest,
     granted: PermissionsDep,
+    operator_id: OperatorDep,
     repo: UserRepoDep,
+    audit: AuditRepoDep,
     uow: UowDep,
 ) -> dict:
     try:
-        user = await UpdateUserStatus(repo).execute(
-            granted=granted, user_id=user_id, status=payload.status
+        user = await UpdateUserStatus(repo, audit).execute(
+            granted=granted, user_id=user_id, status=payload.status, operator_id=operator_id
         )
         await uow.commit()
     except AdminError as exc:
@@ -486,12 +531,17 @@ async def assign_user_roles(
     user_id: str,
     payload: AssignRolesRequest,
     granted: PermissionsDep,
+    operator_id: OperatorDep,
     repo: UserRepoDep,
+    audit: AuditRepoDep,
     uow: UowDep,
 ) -> dict:
     try:
-        user = await AssignUserRoles(repo).execute(
-            granted=granted, user_id=user_id, role_codes=payload.role_codes
+        user = await AssignUserRoles(repo, audit).execute(
+            granted=granted,
+            user_id=user_id,
+            role_codes=payload.role_codes,
+            operator_id=operator_id,
         )
         await uow.commit()
     except AdminError as exc:
@@ -507,3 +557,265 @@ async def list_roles(granted: PermissionsDep, repo: UserRepoDep) -> list:
     except AdminError as exc:
         raise translate(exc) from exc
     return [to_role(r).model_dump() for r in roles]
+
+# ---------------------------------------------------------------- 用户增删（三期）
+@router.post("/users", response_model=UserItemOut, status_code=201, summary="创建后台账号")
+async def create_user(
+    payload: CreateUserRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: UserRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        user = await CreateUser(repo, audit).execute(
+            granted=granted,
+            operator_id=operator_id,
+            username=payload.username,
+            password=payload.password,
+            display_name=payload.display_name,
+            role_codes=payload.role_codes,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return to_user_item(user).model_dump()
+
+
+@router.delete("/users/{user_id}", status_code=204, summary="删除后台账号")
+async def delete_user(
+    user_id: str,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: UserRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> Response:
+    try:
+        await DeleteUser(repo, audit).execute(
+            granted=granted, operator_id=operator_id, user_id=user_id
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return Response(status_code=204)
+
+
+@router.put(
+    "/roles/{role_id}/permissions",
+    response_model=RoleOut,
+    summary="整份替换角色权限码（幂等）",
+)
+async def replace_role_permissions(
+    role_id: str,
+    payload: ReplacePermissionsRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: UserRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        role = await ReplaceRolePermissions(repo, audit).execute(
+            granted=granted,
+            operator_id=operator_id,
+            role_id=role_id,
+            permission_codes=payload.permission_codes,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return to_role(role).model_dump()
+
+
+# ---------------------------------------------------------------- 审计查询（ViewAuditLog）
+@router.get(
+    "/audit-logs",
+    response_model=PageOut[AuditLogOut],
+    summary="操作审计日志（按操作人/动作/对象/时间筛选）",
+)
+async def list_audit_logs(
+    granted: PermissionsDep,
+    repo: AuditRepoDep,
+    operator_id: str | None = Query(default=None),
+    action: str | None = Query(default=None),
+    target_type: str | None = Query(default=None),
+    date_from: Annotated[datetime | None, Query(description="起始时间（UTC）")] = None,
+    date_to: Annotated[datetime | None, Query(description="结束时间（UTC）")] = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    try:
+        result = await ListAuditLogs(repo).execute(
+            granted=granted,
+            operator_id=operator_id,
+            action=action,
+            target_type=target_type,
+            date_from=date_from,
+            date_to=date_to,
+            page=page,
+            page_size=page_size,
+        )
+    except AdminError as exc:
+        raise translate(exc) from exc
+    return page_payload(result, to_audit_log)
+
+
+# ---------------------------------------------------------------- FAQ（FR-032）
+# 注意：静态段（categories / rebuild / kb-status）必须注册在 /faqs/{faq_id} 之前，
+# 否则会被当成 faq_id 解析（FastAPI 按注册顺序匹配）。
+@router.get(
+    "/faqs/categories",
+    response_model=list[FaqCategoryOut],
+    summary="FAQ 分类枚举",
+)
+async def list_faq_categories(granted: PermissionsDep, repo: FaqRepoDep) -> list:
+    try:
+        categories = await ListFaqCategories(repo).execute(granted=granted)
+    except AdminError as exc:
+        raise translate(exc) from exc
+    return [FaqCategoryOut(**item) for item in categories]
+
+
+@router.post("/faqs/rebuild", response_model=FaqRebuildOut, summary="发布 FAQ 到销售助手")
+async def rebuild_faqs(
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: FaqRepoDep,
+    publisher: FaqPublisherDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        result = await RebuildFaq(repo, publisher, audit).execute(
+            granted=granted, operator_id=operator_id
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return FaqRebuildOut(
+        published=result.published,
+        disabled=result.disabled,
+        total_chars=result.total_chars,
+        target_path=result.target_path,
+    ).model_dump()
+
+
+@router.get("/faqs/kb-status", response_model=FaqKbStatusOut, summary="FAQ 发布状态")
+async def get_faq_kb_status(
+    granted: PermissionsDep, repo: FaqRepoDep, publisher: FaqPublisherDep
+) -> dict:
+    try:
+        data = await GetFaqKbStatus(repo, publisher).execute(granted=granted)
+    except AdminError as exc:
+        raise translate(exc) from exc
+    return FaqKbStatusOut(**data).model_dump()
+
+
+@router.get("/faqs", response_model=PageOut[FaqItemOut], summary="FAQ 列表")
+async def list_faqs(
+    granted: PermissionsDep,
+    repo: FaqRepoDep,
+    category: str | None = Query(default=None),
+    keyword: str | None = Query(default=None),
+    status: str | None = Query(default=None, description="active / disabled"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    try:
+        result = await ListFaqs(repo).execute(
+            granted=granted,
+            category=category,
+            keyword=keyword,
+            status=status,
+            page=page,
+            page_size=page_size,
+        )
+    except AdminError as exc:
+        raise translate(exc) from exc
+    return page_payload(result, to_faq_item)
+
+
+@router.get("/faqs/{faq_id}", response_model=FaqItemOut, summary="FAQ 详情")
+async def get_faq(faq_id: str, granted: PermissionsDep, repo: FaqRepoDep) -> dict:
+    try:
+        item = await GetFaq(repo).execute(granted=granted, faq_id=faq_id)
+    except AdminError as exc:
+        raise translate(exc) from exc
+    return to_faq_item(item).model_dump()
+
+
+@router.post("/faqs", response_model=FaqItemOut, status_code=201, summary="新增 FAQ")
+async def create_faq(
+    payload: FaqCreateRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: FaqRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        item = await CreateFaq(repo, audit).execute(
+            granted=granted,
+            operator_id=operator_id,
+            category=payload.category,
+            question=payload.question,
+            answer=payload.answer,
+            keywords=payload.keywords,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return to_faq_item(item).model_dump()
+
+
+@router.put("/faqs/{faq_id}", response_model=FaqItemOut, summary="修改 FAQ（答案/关键词/分类）")
+async def update_faq(
+    faq_id: str,
+    payload: FaqUpdateRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: FaqRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        item = await UpdateFaq(repo, audit).execute(
+            granted=granted,
+            operator_id=operator_id,
+            faq_id=faq_id,
+            answer=payload.answer,
+            keywords=payload.keywords,
+            category=payload.category,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return to_faq_item(item).model_dump()
+
+
+@router.delete("/faqs/{faq_id}", status_code=204, summary="删除 FAQ")
+async def delete_faq(
+    faq_id: str,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: FaqRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> Response:
+    try:
+        await DeleteFaq(repo, audit).execute(
+            granted=granted, operator_id=operator_id, faq_id=faq_id
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return Response(status_code=204)

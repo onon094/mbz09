@@ -39,6 +39,17 @@ export const PERMISSION = {
   KNOWLEDGE_WRITE: 'knowledge:write',
   ANALYTICS_READ: 'analytics:read',
   SYSTEM_READ: 'system:read',
+  // 2026-12-14 后端三期新增（FAQ 管理 / 操作审计），前端菜单待接页面
+  FAQ_READ: 'admin:faq:read',
+  FAQ_WRITE: 'admin:faq:write',
+  AUDIT_READ: 'admin:audit:read',
+  // 后端已实现但前端尚未使用的只读码，先登记避免再次出现「码不一致」
+  QUESTION_ADMIN_READ: 'admin:question:read',
+  DOCUMENT_READ: 'admin:document:read',
+  DOCUMENT_INDEX: 'admin:document:index',
+  PRACTICE_READ: 'admin:practice:read',
+  USER_READ: 'admin:user:read',
+  USER_WRITE: 'admin:user:write',
 }
 
 /** 去重：会话两个常量指向同一个后端码。 */

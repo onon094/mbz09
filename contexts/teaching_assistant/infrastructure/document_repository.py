@@ -46,6 +46,36 @@ class SqlDocumentRepository:
             ).all()
             return [_to_record(row) for row in rows]
 
+    async def list_ready_all(self) -> list[DocumentRecord]:
+        """全部已发布课件（跨课程）——助教取消课程选择后按全库检索。"""
+        async with self._session_factory() as session:
+            rows = (
+                await session.scalars(
+                    select(KnowledgeDocument)
+                    .where(
+                        KnowledgeDocument.indexed_at.is_not(None),
+                        KnowledgeDocument.chunk_count > 0,
+                    )
+                    .order_by(KnowledgeDocument.created_at)
+                )
+            ).all()
+            return [_to_record(row) for row in rows]
+
+    async def list_ready_course_ids(self) -> list[str]:
+        """列出真正有已发布课件的课程（用于「课程没绑课件时的唯一兜底」判断）。"""
+        async with self._session_factory() as session:
+            rows = (
+                await session.scalars(
+                    select(KnowledgeDocument.course_id)
+                    .where(
+                        KnowledgeDocument.indexed_at.is_not(None),
+                        KnowledgeDocument.chunk_count > 0,
+                    )
+                    .distinct()
+                )
+            ).all()
+            return [str(row) for row in rows if row]
+
     async def get_by_id(self, document_id: str) -> DocumentRecord | None:
         async with self._session_factory() as session:
             row = await session.get(KnowledgeDocument, document_id)

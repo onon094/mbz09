@@ -1,30 +1,35 @@
-/**
- * 课程来源（练习 / 助教选课用）。
- *
- * 老师平台提供两个不同接口，用途必须分开：
- * - `getFrontCourseList`：平台上架的全部课程（课程中心浏览用）；
- * - `getUsersCourseList`：当前账号**已授权**的课程（练习出题、助教答疑的范围）。
- *
- * 因此这里单独封装「我的课程」与「课程视频」：
- * - 直连平台（PLATFORM_LIVE）时走平台接口；
- * - Mock / 后端代理时走本系统 request，键为 practice/courses 与 practice/videos。
- */
-import { PLATFORM_LIVE } from '@/config/endpoints'
-
+/** 练习、考试和账号详情仅使用服务端代理返回的授权记录。 */
+import { LEARNING_ENDPOINTS } from '@/config/endpoints'
 import request from './client'
-import { platformApi } from './platform'
 
 export const courseSource = {
-  /**
-   * 我的课程（已授权）。
-   * @returns {Promise<Array<{id, title, cover, theme, lessonCount}>>}
-   */
   async myCourses() {
-    if (PLATFORM_LIVE) {
-      const page = await platformApi.myCourses({ page: 1, size: 100 })
-      return page.items
-    }
+    return this.authorizedCourses()
+  },
 
+  async authorizedCourses() {
+    const courses = new Map()
+    let pages = 1
+    for (let page = 1; page <= pages; page += 1) {
+      const data = await request.get(LEARNING_ENDPOINTS.courses, {
+        params: { page, page_size: 100 },
+        mockKey: 'practice/courses',
+      })
+      if (page === 1) pages = Number(data.pages) || 1
+      const items = data.items
+      if (!items.length) break
+      const previous = courses.size
+      for (const item of items) {
+        const id = String(item.id ?? item.course_id)
+        courses.set(id, { ...item, id, theme: item.theme || 'indigo' })
+      }
+      if (courses.size === previous) break
+    }
+    return [...courses.values()]
+  },
+
+  /** 本站课程投影：由知识库已入库的课件反推，仅用于课件目录，禁止作为已授权课程兜底。 */
+  async localCourses() {
     const data = await request.get('/learning/my-courses', {
       params: { page: 1, page_size: 100 },
       mockKey: 'practice/courses',
@@ -45,12 +50,8 @@ export const courseSource = {
    * @returns {Promise<Array<{video_id, chapter_id, title, duration_seconds, course_document, summary}>>}
    */
   async videos(courseId) {
-    if (PLATFORM_LIVE) {
-      const result = await platformApi.courseVideos(courseId, { page: 1, size: 100 })
-      return result.items
-    }
-
     const data = await request.get(`/learning/courses/${encodeURIComponent(courseId)}/videos`, {
+      params: { page: 1, page_size: 100 },
       mockKey: 'practice/videos',
     })
     const items = Array.isArray(data?.items) ? data.items : []

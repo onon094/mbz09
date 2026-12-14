@@ -2,6 +2,7 @@
 import { computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 
+import { isPlatformSessionExpired } from '@/api/error'
 import CourseCard from '@/components/learning/CourseCard.vue'
 import { useAppStore, useAuthStore, useLearningStore, useUiStore } from '@/stores'
 
@@ -72,7 +73,7 @@ function openChat() {
 
 onMounted(() => {
   app.checkHealth()
-  learning.fetchCourses()
+  learning.resetFilters()
 })
 </script>
 
@@ -130,14 +131,19 @@ onMounted(() => {
           <p class="section__eyebrow">课程</p>
           <h2>我的课程</h2>
           <p class="section__desc">
-            课程与权限由老师平台维护，共 {{ learning.total || '—' }} 门。
+            课程与权限由老师平台维护，共 {{ learning.loaded ? learning.total : '—' }} 门。
             课程详情里可以看课程资料。
           </p>
         </div>
         <RouterLink to="/learning" class="section__link">查看全部 →</RouterLink>
       </header>
 
-      <p v-if="learning.error" class="section__hint">
+      <p v-if="isPlatformSessionExpired(learning.error)" class="section__hint">
+        平台登录已失效，请
+        <RouterLink :to="{ name: 'login', query: { reauth: '1', redirect: '/home' } }">重新登录</RouterLink>
+        查看授权课程。
+      </p>
+      <p v-else-if="learning.error" class="section__hint">
         课程数据暂时取不到，可问右下角客服，或稍后刷新重试。
       </p>
 

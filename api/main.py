@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from api.handlers import register_exception_handlers
-from api.routes import auth, health, practice_draft
+from api.routes import auth, health, learning, practice_draft
 from api.routes.business import BUSINESS_ROUTERS
 from shared.infrastructure.cache.store import create_cache
 from shared.infrastructure.config.settings import Settings, get_settings
@@ -56,7 +56,10 @@ async def lifespan(app: FastAPI):
         # 模块级 invoke/ainvoke 入口也可能在业务中使用，关闭时一并清理。
         stack.push_async_callback(close_llm_client)
         app.state.llm = llm
-        app.state.http = HTTPClient(timeout=s.http_timeout, max_retries=s.http_max_retries)
+        app.state.http = HTTPClient(
+            timeout=s.http_timeout, max_retries=s.http_max_retries,
+            direct_origin=s.platform_direct_origin,
+        )
         stack.push_async_callback(app.state.http.aclose)
         app.state.course_http = HTTPClient(
             base_url=s.course_api_base_url,
@@ -106,6 +109,12 @@ def create_app(settings: Settings | None = None, *, module: str | None = None) -
     )
     app.include_router(health.router, prefix=s.api_prefix)
     app.include_router(auth.router, prefix=s.api_prefix)
+    app.include_router(learning.router, prefix=s.api_prefix)
+    if s.app_env == "dev":
+        # 仅开发环境暴露演示会话端点，正式环境不注册该路由。
+        from api.routes import dev
+
+        app.include_router(dev.router, prefix=s.api_prefix)
     app.state.module = module
     if module is not None and module not in BUSINESS_ROUTERS:
         raise ValueError("Unknown module")

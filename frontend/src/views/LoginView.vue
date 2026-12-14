@@ -31,7 +31,7 @@ function landingRoute() {
 async function submit() {
   formError.value = ''
   if (!canSubmit.value) {
-    formError.value = '请输入老师平台的手机号与密码'
+    formError.value = '请输入老师平台手机号与密码'
     return
   }
 
@@ -77,12 +77,12 @@ function quickLogin(role) {
       <div class="form-wrap">
         <h2 class="form__title">账号登录</h2>
         <p class="form__sub">
-          使用老师平台的手机号与密码，直接换取本平台会话凭证。
+          直接用老师平台账号登录，本站核验后签发访问令牌（无需注册、不跳转平台）。
         </p>
 
         <form class="form" novalidate @submit.prevent="submit">
           <label class="field">
-            <span class="field__label">手机号</span>
+            <span class="field__label">老师平台手机号</span>
             <input
               v-model="mobile"
               class="field__input"
@@ -90,7 +90,7 @@ function quickLogin(role) {
               name="mobile"
               inputmode="numeric"
               autocomplete="username"
-              placeholder="老师平台登录手机号"
+              placeholder="请输入老师平台登录手机号"
               :disabled="auth.loading"
             />
           </label>
@@ -136,8 +136,8 @@ function quickLogin(role) {
         </div>
 
         <p v-else-if="usesPlatform" class="form__note">
-          登录请求直达老师平台 <code>{{ PLATFORM_BASE_URL }}</code>，
-          凭证由平台签发、浏览器本地保存，本平台不做转发与缓存。
+          登录请求由本站后端转发老师平台 <code>{{ PLATFORM_BASE_URL }}</code> 核实，
+          成功后签发本站访问令牌；平台凭证只在服务端使用，不写入浏览器。
         </p>
 
         <p class="form__foot">

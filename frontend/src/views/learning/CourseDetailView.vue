@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
+import { useAuthStore } from '@/stores/auth'
 import { learningApi } from '@/api'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import ErrorState from '@/components/ui/ErrorState.vue'
@@ -21,6 +22,7 @@ import { formatDurationCn } from '@/utils/datetime'
  * 封面走同源代理，原因见 utils/cover.js（平台 OSS 开了 Referer 防盗链）。
  */
 const route = useRoute()
+const auth = useAuthStore()
 
 const course = ref(null)
 const loading = ref(false)
@@ -68,7 +70,7 @@ async function load() {
   coverFailed.value = false
 
   try {
-    const data = await learningApi.getCourse(id)
+    const data = await learningApi.getCourse(id, { authorized: auth.isAuthenticated })
     if (current !== seq) return
     if (!data) {
       const failure = new Error('课程数据为空')
@@ -86,7 +88,7 @@ async function load() {
   }
 }
 
-watch(courseId, load, { immediate: true })
+watch([courseId, () => auth.token], load, { immediate: true })
 </script>
 
 <template>

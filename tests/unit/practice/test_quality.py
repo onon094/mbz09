@@ -539,6 +539,9 @@ async def test_adapter_fails_open_when_reviewer_unavailable(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_code_question_does_not_call_reviewer(monkeypatch):
+    # 同一份试卷还有一道场景题，隔离生成调用，避免单测访问真实模型。
+    generation = FakeGenerationLLM({"scenario": ["如何验证平均值计算的结果？"]})
+    monkeypatch.setattr(adapter_module, "ainvoke_llm", generation)
     code_block = "\n".join(
         [
             "```python",
@@ -579,6 +582,7 @@ async def test_code_question_does_not_call_reviewer(monkeypatch):
             ],
         )
     )
+    assert generation.calls == 1
     assert any(question["question_type"] == "code" for question in result["questions"])
     assert reviewer.calls == 0
 

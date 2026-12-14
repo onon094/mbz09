@@ -1,5 +1,7 @@
 """Single configuration source; legacy environment names remain accepted."""
 
+import os
+import sys
 from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -62,6 +64,19 @@ class Settings(BaseSettings):
     anonymous_sales_enabled: bool = True
     anonymous_rate_limit: int = Field(60, ge=1)
     platform_api_base_url: str = ""
+    platform_use_system_proxy: bool = False
+    #: 平台账号是本平台唯一身份来源（本项目为老师平台开发，不建独立账号体系）。
+    #: 配置了平台地址时默认只走平台；置 True 才允许回退本站运维账号（应急开关）。
+    local_login_enabled: bool = Field(
+        False, validation_alias=AliasChoices("LOCAL_LOGIN_ENABLED", "ALLOW_LOCAL_LOGIN")
+    )
+    #: 平台登录后服务端保存平台 token 的时长（秒），用于代取课程/视频。
+    #: 平台 token 不落浏览器，只在本机缓存里按用户存放。
+    platform_token_ttl_seconds: int = Field(7 * 86400, ge=60)
+    #: 需要后台权限的平台手机号（逗号分隔，允许空）。
+    #: 用字符串而不是 list：pydantic-settings 会把 list 当 JSON 解析，
+    #: 空值或 `138x,139x` 写法会在读取环境变量阶段直接抛 JSONDecodeError，服务起不来。
+    platform_admin_mobiles: str = ""
     redis_enabled: bool = False
     redis_url: str = Field("redis://localhost:6379/0", repr=False)
     redis_key_prefix: str = "mbz"
@@ -169,6 +184,22 @@ class Settings(BaseSettings):
     @property
     def cors_allowed_origins(self) -> list[str]:
         return self.cors_origins
+
+    @property
+    def platform_direct_origin(self) -> str:
+        """Windows 本地开发避免继承失效的桌面代理，保留显式网络配置。"""
+        if (
+            self.app_env == "dev" and sys.platform == "win32"
+            and not self.platform_use_system_proxy
+            and not any(os.getenv(k) for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"))
+        ):
+            return self.platform_api_base_url
+        return ""
+
+    @property
+    def platform_admin_mobile_list(self) -> list[str]:
+        """`PLATFORM_ADMIN_MOBILES=138x,139x` → ['138x', '139x']。"""
+        return [item.strip() for item in self.platform_admin_mobiles.split(",") if item.strip()]
 
 
 @lru_cache

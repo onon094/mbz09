@@ -40,11 +40,10 @@ class ListConversations:
         page_size: int | None = None,
     ) -> PageResult:
         ensure_permission(granted, PERM_CONVERSATION_READ)
-        # docs/shared-agent-integration-v2.md §5：
-        # 「会话分来源码不能自动换成全来源权限」——必须显式指定来源。
-        if source is None:
-            raise InvalidFilterError("必须指定来源：sales 或 teaching")
-        if source not in ALLOWED_SOURCES:
+        # 2026-12-14 修正：前端「全部来源」是默认视图，传 source=None 曾直接 422。
+        # 权限仍是单一 admin:conversation:read，不存在「来源级」细分权限，
+        # 因此 source=None 表示「全部来源」；非法值仍然拒绝。
+        if source is not None and source not in ALLOWED_SOURCES:
             raise InvalidFilterError("来源只能是 sales 或 teaching")
 
         size = page_size or self._config.default_page_size

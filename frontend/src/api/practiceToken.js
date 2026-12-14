@@ -12,6 +12,8 @@
  * - 只放 localStorage，不写 cookie、不进日志、不拼 URL。
  */
 import { API_ENDPOINTS } from '@/config/endpoints'
+
+import { authStorage } from './authStorage'
 import { isMockEnabled, isMockedKey } from '@/mocks'
 import { resolveMockHandler } from '@/mocks/registry'
 
@@ -100,7 +102,14 @@ export async function ensurePracticeToken({ identity, force = false, baseUrl = '
     return MOCK_TOKEN
   }
 
-  const response = await fetch(`${baseUrl}${API_ENDPOINTS.devSession}`, { method: 'POST' })
+  // 带上本站 JWT：后端会为**当前登录账号**签发练习 Token（没有 JWT 才退化演示账号）
+  const headers = {}
+  const accessToken = authStorage.getToken()
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`
+  const response = await fetch(`${baseUrl}${API_ENDPOINTS.devSession}`, {
+    method: 'POST',
+    headers,
+  })
   if (!response.ok) {
     throw Object.assign(new Error('无法领取练习演示 Token，请确认本地练习服务已启动'), {
       code: 'PRACTICE_TOKEN_UNAVAILABLE',

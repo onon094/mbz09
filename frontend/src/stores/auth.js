@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { useLearningStore } from './learning'
 import { authApi } from '@/api'
 import { authStorage } from '@/api/authStorage'
 import { PLATFORM_LIVE } from '@/config/endpoints'
@@ -10,8 +11,8 @@ const MOCK_TOKEN_PREFIX = 'mock.'
 /**
  * 认证状态。
  *
- * 登录链路：用老师平台已授权账号直连平台登录接口，拿到平台签发的 token。
- * 本平台不做注册、绑定与找回密码。
+ * 登录链路：原平台账号 → 本站 `/auth/login`（后端代调平台核实）→ 本站 JWT。
+ * 本平台**没有独立账号**，不做注册、绑定与找回密码；资料（昵称/头像/手机号）来自平台。
  *
  * 这里有两个容易混淆的模式开关，语义必须区分开：
  * - PLATFORM_LIVE：登录与课程是否直连老师平台（config/endpoints.js）
@@ -46,16 +47,23 @@ export const useAuthStore = defineStore('auth', {
     account: (state) => state.user?.username || '',
 
     roleLabel() {
-      return ROLE_LABELS[this.roles[0]] || '未授权角色'
+      // 平台账号默认是学员；roles 为空多为权限数据未就绪，展示「学员」而不是
+      // 「未授权角色」——后者会让用户以为账号没登录成功。
+      return ROLE_LABELS[this.roles[0]] || '学员'
     },
 
     isBackoffice() {
       return this.roles.some((role) => BACKOFFICE_ROLES.includes(role))
     },
+
+    /** 后端 /auth/me 返回的权限码：后台菜单与按钮的真实依据。 */
+    backendPermissions: (state) => state.user?.permissions || [],
   },
 
   actions: {
     setSession({ token, user }) {
+      // 登录和换号必须失效旧请求，即使上一页仍在加载公开目录。
+      useLearningStore().reset()
       this.token = token || null
       this.user = user || null
       if (token) authStorage.setToken(token)
@@ -137,14 +145,18 @@ export const useAuthStore = defineStore('auth', {
           /* 后端不可达时仍清理本地会话 */
         }
       }
+      useLearningStore().reset()
       this.token = null
       this.user = null
       this.error = null
       authStorage.clearToken()
+      // 平台凭证必须一起清：否则换账号后仍带着上一个人的课程授权
+      authStorage.clearPlatformToken()
     },
 
     /** 401 时清理会话，不跳转（路由守卫负责体验层跳转）。 */
     handleUnauthorized() {
+      useLearningStore().reset()
       this.token = null
       this.user = null
       authStorage.clearToken()

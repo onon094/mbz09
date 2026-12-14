@@ -15,9 +15,11 @@ from typing import Protocol
 from .models import (
     AdminUserSummary,
     AnswerDetail,
+    AuditLogItem,
     ConversationMessageView,
     ConversationSummary,
     DocumentSummary,
+    FaqItem,
     FollowUpEntry,
     LeadRecord,
     LeadSummary,
@@ -199,11 +201,7 @@ class ConversationReadPort(Protocol):
     async def source_of(self, conversation_id: str) -> str | None: ...
 
 class UserAdminPort(Protocol):
-    """用户与角色管理（ManageUsers）。
-
-    依据 docs/数据表调用说明_v0.5.md §1：
-    sys_user / sys_role / sys_user_role / sys_role_permission 的写入归组员4。
-    """
+    """用户与角色管理（ManageUsers）。"""
 
     async def list_users(
         self,
@@ -223,3 +221,98 @@ class UserAdminPort(Protocol):
     async def list_roles(self) -> Sequence[RoleSummary]: ...
 
     async def known_role_codes(self) -> frozenset[str]: ...
+
+    # -------------------------------------------------- 三期补全
+    async def username_exists(self, username: str) -> bool: ...
+
+    async def create_user(
+        self,
+        *,
+        username: str,
+        display_name: str | None,
+        password_hash: str | None,
+        role_codes: Sequence[str],
+    ) -> str:
+        """创建用户，返回 user_id。"""
+        ...
+
+    async def delete_user(self, user_id: str) -> None: ...
+
+    async def get_role(self, role_id: str) -> RoleSummary | None: ...
+
+    async def replace_role_permissions(
+        self, role_id: str, permission_codes: Sequence[str]
+    ) -> None: ...
+
+    async def known_permission_codes(self) -> frozenset[str]: ...
+
+
+class FaqRepositoryPort(Protocol):
+    """销售助手 FAQ 词条读写（FR-032）。"""
+
+    async def list_faqs(
+        self,
+        *,
+        category: str | None,
+        keyword: str | None,
+        status: str | None,
+        page: int,
+        page_size: int,
+    ) -> tuple[Sequence[FaqItem], int]: ...
+
+    async def get_faq(self, faq_id: str) -> FaqItem | None: ...
+
+    async def list_categories(self) -> Sequence[str]: ...
+
+    async def create_faq(
+        self,
+        *,
+        faq_id: str,
+        category: str,
+        question: str,
+        answer: str,
+        keywords: str,
+    ) -> FaqItem: ...
+
+    async def update_faq(
+        self, faq_id: str, *, answer: str, keywords: str, category: str | None = None
+    ) -> FaqItem | None: ...
+
+    async def delete_faq(self, faq_id: str) -> bool: ...
+
+    async def list_publishable(self) -> Sequence[FaqItem]: ...
+
+    async def bump_published(self, faq_ids: Sequence[str], rev: int) -> None: ...
+
+
+class FaqPublisherPort(Protocol):
+    """把 FAQ 词条发布为销售助手可检索的 Markdown。"""
+
+    def publish(self, entries: Sequence[FaqItem], *, revision: int) -> tuple[str, int]: ...
+
+
+class AuditLogPort(Protocol):
+    """操作审计只读查询。"""
+
+    async def list_logs(
+        self,
+        *,
+        operator_id: str | None,
+        action: str | None,
+        target_type: str | None,
+        date_from: datetime | None,
+        date_to: datetime | None,
+        page: int,
+        page_size: int,
+    ) -> tuple[Sequence[AuditLogItem], int]: ...
+
+    async def append(
+        self,
+        *,
+        operator_id: str,
+        action: str,
+        target_type: str,
+        target_id: str,
+        before: dict | None = None,
+        after: dict | None = None,
+    ) -> None: ...

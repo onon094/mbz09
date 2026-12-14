@@ -23,11 +23,15 @@ const TIMEOUT = Number(import.meta.env.VITE_PLATFORM_TIMEOUT || 30000)
 /** 会话失效类业务码，页面据此提示重新登录。 */
 const SESSION_CODES = [PLATFORM_CODE.SESSION_EXPIRED, PLATFORM_CODE.LOGIN_REQUIRED]
 
-/** 清理本地凭证并广播失效事件，让路由守卫与页面统一响应。 */
+/** 清理平台凭证并广播失效事件。
+ *
+ * 只清平台 token，绝不动本站 JWT：平台会话过期不代表本站登录失效
+ * （本地账号登录时根本没有平台凭证），把 JWT 一起清掉会把用户踢下线。
+ */
 function clearSession() {
-  authStorage.clearToken()
+  authStorage.clearPlatformToken()
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('mbz:unauthorized'))
+    window.dispatchEvent(new CustomEvent('mbz:platform-expired'))
   }
 }
 
@@ -51,7 +55,8 @@ export const platformClient = axios.create({
 })
 
 platformClient.interceptors.request.use((config) => {
-  const token = authStorage.getToken()
+  // 只发平台 token；没有就留空，由平台返回 20081，界面提示「平台授权已过期」。
+  const token = authStorage.getPlatformToken()
   if (token) config.headers.token = token
   return config
 })

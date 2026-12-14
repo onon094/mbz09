@@ -1,4 +1,6 @@
+from dataclasses import replace
 from datetime import datetime, timezone
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -102,7 +104,8 @@ class FakeKeywordRetriever:
         return [
             RetrievedChunk(chunk=c, bm25_score=5.0)
             for c in self.chunks
-            if c.course_id == course_id and published_versions.get(c.document_id) == c.document_version
+            if (course_id is None or c.course_id == course_id)
+            and published_versions.get(c.document_id) == c.document_version
         ][:top_k]
 
 
@@ -126,6 +129,9 @@ class FakeDocRepo:
 
     async def list_ready_by_course(self, course_id):
         return [d for d in self.docs.values() if d.course_id == course_id and d.status == "ready"]
+
+    async def list_ready_all(self):
+        return [d for d in self.docs.values() if d.status == "ready"]
 
     async def get_by_id(self, document_id):
         return self.docs.get(document_id)
@@ -190,6 +196,7 @@ class FakeHistory:
         self.appended.append(
             {
                 "conversation_id": cid,
+                "course_id": course_id,
                 "message_id": mid,
                 "user_message": user_message,
                 "assistant_message": assistant_message,
@@ -395,3 +402,199 @@ async def test_document_service_and_kb_rebuild_lifecycle():
     assert doc_res["document_title"] == "讲义"
     assert len(doc_res["anchors"]) == 2
     assert doc_res["anchors"][1]["page_number"] == 4
+
+
+async def test_ask_without_course_id_uses_whole_knowledge_base():
+    """产品口径：助教不要求选课，不传 course_id 即检索全库，且不做课程权限校验。"""
+    doc, chunk = _sample_setup()
+    history = FakeHistory()
+    svc = AskService(
+        # 故意用「拒绝所有课程」的权限端口：未选课时不应触发课程权限校验
+        course_permission=FakeCoursePermission(allowed=False),
+        llm=FakeLLM(reply="Transformer 基于自注意力机制 [1]。"),
+        embedding=FakeEmbedding(),
+        rerank=FakeRerank(score=0.88),
+        vector_store=FakeVectorStore([chunk]),
+        keyword_retriever=FakeKeywordRetriever([chunk]),
+        cache=FakeCache(),
+        document_repo=FakeDocRepo([doc]),
+        conversation_history=history,
+    )
+
+    result = await svc.ask(user_id="u-1", course_id=None, question="Transformer 是什么？")
+
+    assert result.answer_type == "grounded"
+    assert result.kb_scope == "all"
+    assert result.kb_course_id is None
+    assert history.appended[0]["course_id"] is None
+
+
+async def test_resolve_kb_scope_all_course_fallback_empty():
+    doc, _ = _sample_setup()
+    repo = FakeDocRepo([doc])
+    svc = AskService(
+        course_permission=FakeCoursePermission(),
+        llm=FakeLLM(),
+        embedding=FakeEmbedding(),
+        rerank=FakeRerank(),
+        vector_store=FakeVectorStore([]),
+        keyword_retriever=FakeKeywordRetriever([]),
+        cache=FakeCache(),
+        document_repo=repo,
+        conversation_history=FakeHistory(),
+    )
+
+    # 不传课程 → 全库
+    scope_all = await svc.resolve_kb_scope(None)
+    assert (scope_all.kb_course_id, scope_all.mode) == (None, "all")
+
+    # 传入有课件的课程 → 收窄
+    scope_course = await svc.resolve_kb_scope("c-1")
+    assert (scope_course.kb_course_id, scope_course.mode) == ("c-1", "course")
+
+    # 传入平台雪花课程号（知识库没有该课程）→ 退回全库并标记 fallback
+    scope_fallback = await svc.resolve_kb_scope("1947866074820304898")
+    assert (scope_fallback.kb_course_id, scope_fallback.mode) == (None, "fallback")
+
+    # 知识库整个为空 → empty（前端据此提示「还没有课件」而不是「没找到依据」）
+    empty_svc = AskService(
+        course_permission=FakeCoursePermission(),
+        llm=FakeLLM(),
+        embedding=FakeEmbedding(),
+        rerank=FakeRerank(),
+        vector_store=FakeVectorStore([]),
+        keyword_retriever=FakeKeywordRetriever([]),
+        cache=FakeCache(),
+        document_repo=FakeDocRepo([]),
+        conversation_history=FakeHistory(),
+    )
+    scope_empty = await empty_svc.resolve_kb_scope(None)
+    assert scope_empty.mode == "empty"
+
+
+@pytest.mark.parametrize("question", ["今天天气怎么样？", "Transformer 是什么？"])
+async def test_model_refusal_maps_to_not_found_instead_of_degraded_snippets(question):
+    """模型说「课件中未涉及」时，不能当降级处理——否则等于把无关片段当依据展示。"""
+    doc, chunk = _sample_setup()
+    svc = AskService(
+        course_permission=FakeCoursePermission(),
+        llm=FakeLLM(reply="课件中未涉及该问题。"),
+        embedding=FakeEmbedding(),
+        rerank=FakeRerank(score=0.88),
+        vector_store=FakeVectorStore([chunk]),
+        keyword_retriever=FakeKeywordRetriever([chunk]),
+        cache=FakeCache(),
+        document_repo=FakeDocRepo([doc]),
+        conversation_history=FakeHistory(),
+    )
+
+    result = await svc.ask(user_id="u-1", course_id=None, question=question)
+
+    assert result.answer_type == "not_found"
+    assert result.source_refs == ()
+
+
+
+def _global_service():
+    doc, chunk = _sample_setup()
+    return AskService(
+        course_permission=FakeCoursePermission(),
+        llm=FakeLLM(),
+        embedding=FakeEmbedding(),
+        rerank=FakeRerank(),
+        vector_store=FakeVectorStore([chunk]),
+        keyword_retriever=FakeKeywordRetriever([chunk]),
+        cache=FakeCache(),
+        document_repo=FakeDocRepo([doc]),
+        conversation_history=FakeHistory(),
+    )
+
+
+@pytest.mark.parametrize("text", ["你好！", "谢谢", "明天天气怎么样？", "我想退款", "讲个笑话", "晚上吃什么"])
+async def test_non_study_turn_skips_every_retrieval_step(text):
+    svc = _global_service()
+    svc._conversation_history.recent = [{"role": "user", "message": "什么是 Redis？"}]
+    svc._document_repo.list_ready_all = AsyncMock(return_value=[])
+    svc._cache.get_answer = AsyncMock(return_value=None)
+    svc._embedding.embed_query = AsyncMock()
+    args = dict(user_id="u", question=text, course_id=None, conversation_id="c")
+    reply = await svc.ask(**args)
+    events = [e async for e in svc.ask_stream(**args)]
+    assert reply.kb_scope == events[-1]["data"]["kb_scope"] == "skipped"
+    assert reply.answer_type == "not_found" and not reply.source_refs
+    assert events[0]["data"]["content"] == reply.answer
+    assert not svc._llm.calls and len(svc._conversation_history.appended) == 2
+    svc._document_repo.list_ready_all.assert_not_awaited()
+    svc._cache.get_answer.assert_not_awaited()
+    svc._embedding.embed_query.assert_not_awaited()
+
+
+@pytest.mark.parametrize("course_id", [None, "platform-id"])
+async def test_global_cache_precedes_lookup_and_validates_real_sources(course_id):
+    svc = _global_service()
+    steps = []
+
+    def record(obj, name):
+        original = getattr(obj, name)
+
+        async def wrapped(*args, **kwargs):
+            steps.append(name)
+            return await original(*args, **kwargs)
+
+        setattr(obj, name, wrapped)
+
+    record(svc._cache, "get_answer")
+    record(svc._document_repo, "list_ready_all")
+    record(svc._embedding, "embed_query")
+    args = dict(user_id="u", question="RAG是什么", course_id=course_id)
+    first = await svc.ask(**args)
+    assert first.answer_type == "grounded"
+    svc._conversation_history.recent = [{"role": "user", "message": "RAG是什么"}]
+    steps.clear()
+    events = [e async for e in svc.ask_stream(**args, conversation_id=first.conversation_id)]
+    assert events[-1]["data"]["from_cache"]
+    assert steps == ["get_answer", "list_ready_all"]
+    assert len(svc._llm.calls) == 1
+    # 全库中的真实引用要同时匹配课程、文档和版本，不能直接放开校验。
+    key, cached = next(iter(svc._cache.data.items()))
+    svc._cache.data[key] = replace(
+        cached, source_refs=(replace(cached.source_refs[0], course_id="wrong"),)
+    )
+    assert not (await svc.ask(**args)).from_cache
+    assert not (await svc.ask(**{**args, "user_id": "other"})).from_cache
+    repo = svc._document_repo
+    repo.docs["doc-1"] = replace(repo.docs["doc-1"], version=2)
+    assert not (await svc.ask(**args)).from_cache
+
+
+async def test_technical_question_about_weather_still_retrieves():
+    svc = _global_service()
+    result = await svc.ask(user_id="u", course_id=None, question="Python 如何调用天气 API？")
+    assert result.answer_type == "grounded"
+
+
+
+@pytest.mark.parametrize("label", ["OTHER", "不确定", "STUDY"])
+async def test_unclear_question_classified_before_search_and_not_reclassified_on_hit(label):
+    svc = _global_service()
+    svc._llm.generate = AsyncMock(side_effect=[label, "解释 [1]。"])
+    svc._embedding.embed_query = AsyncMock(return_value=[0.1, 0.2])
+    args = dict(user_id="u", question="什么是闭包？", course_id=None)
+    result = await svc.ask(**args)
+    if label == "STUDY":
+        assert result.answer_type == "grounded"
+        assert (await svc.ask(**args)).from_cache
+        assert svc._llm.generate.await_count == 2
+        svc._embedding.embed_query.assert_awaited_once()
+    else:
+        assert result.kb_scope == "skipped"
+        svc._embedding.embed_query.assert_not_awaited()
+
+
+async def test_sales_faq_is_excluded_even_if_indexed():
+    svc = _global_service()
+    docs = svc._document_repo.docs
+    docs["doc-1"] = replace(docs["doc-1"], file_path="知识库/销售助手常见FAQ.md")
+    result = await svc.ask(user_id="u", question="介绍下知识图谱", course_id=None)
+    assert result.kb_scope == "empty" and not result.source_refs
+    assert not svc._llm.calls

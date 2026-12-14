@@ -30,4 +30,4 @@ export {
   buildHeadingAnchorMap,
   parseInline,
   parseMarkdown,
-} from './markdownToken'
+} from './markdownToken.js'

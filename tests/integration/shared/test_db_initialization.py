@@ -55,6 +55,10 @@ def test_empty_temporary_database_downgrade_upgrade(tmp_path):
     initialize_database(settings)
     config = Config("alembic.ini")
     config.attributes["settings"] = settings
+    # 进程内迁移不应重配宿主日志，否则后面的模块无法记录模型异常。
+    config.attributes["configure_logger"] = False
+    handlers = list(logging.getLogger().handlers)
     command.downgrade(config, "base")
     command.upgrade(config, "head")
     command.check(config)
+    assert logging.getLogger().handlers == handlers

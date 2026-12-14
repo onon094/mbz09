@@ -137,7 +137,11 @@ export const authMock = {
 }
 ```
 
-`VITE_API_MODE=mock|real`（默认 mock）在 `api/client.js` 装配时选择真实 axios 实例或 mock 适配器：
+`VITE_API_MODE=mock|real`（**默认 real**，2026-12-14 起；Mock 必须显式声明）在 `api/client.js` 装配时选择真实 axios 实例或 mock 适配器：
+
+> ⚠️ 默认值为什么是 real：变量缺省时若默认 mock，`authApi.login` 声明了 `mockKey: 'auth/login'`
+> 就会被 Mock 适配器接管，只认 `demo` / `mock1234`，**真实老师平台账号必然 401 且请求不到后端**。
+> 事故记录见 `docs/协同申请/问题修复报告_分模块_2026-12-14.md` §7.1 L2。
 - mock 模式下请求不发出，URL 仅作占位，**不写入契约文档、不被真实模式复用**；
 - real 模式失败一律抛错，**禁止自动回退 mock**；
 - 生产构建（`vite build`）默认 real，并禁止 mock 认证/支付/权益分支。

@@ -157,7 +157,12 @@ class DocumentRecord:
 
 @dataclass(frozen=True)
 class AskResult:
-    """智能助教一次答疑的领域返回结果。"""
+    """智能助教一次答疑的领域返回结果。
+
+    `kb_course_id` / `kb_scope` 说明「答案实际依据的知识库范围」：
+    平台课程 ID（雪花号）与知识库课件目录名（如 `ai-fullstack`）不是同一套编号，
+    因此必须回传给前端，让界面能如实标注依据来源，而不是假装答案是本课程原文。
+    """
 
     conversation_id: str
     message_id: str
@@ -166,3 +171,7 @@ class AskResult:
     from_cache: bool
     source_refs: tuple[SourceRef, ...]
     created_at: datetime
+    #: 实际检索用的知识库课程 ID；None = 全知识库检索（助教默认不选课）
+    kb_course_id: str | None = None
+    #: all=全库（默认）| course=限定课程 | fallback=课程无课件退回全库 | empty=知识库为空
+    kb_scope: str = "all"

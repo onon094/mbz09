@@ -10,11 +10,21 @@
  * 说明：账号来自老师平台授权，本平台不保存账号密码，只保存平台签发的凭证。
  */
 const TOKEN_KEY = 'mbz.access_token'
+/**
+ * 老师平台凭证独立存放。
+ *
+ * 本站 JWT 与平台 token 是两套完全不同的凭证：
+ * - 平台 token → 请求头 `token`，喂给 www.mbz-edu.cn；
+ * - 本站 JWT → `Authorization: Bearer`，喂给 /api/v1。
+ * 早期版本把平台 token 写进 TOKEN_KEY，导致所有业务接口 401，这里拆开并保留旧值兜底。
+ */
+const PLATFORM_TOKEN_KEY = 'mbz.platform_token'
 
 const AUTH_MODE = import.meta.env.VITE_AUTH_MODE === 'cookie' ? 'cookie' : 'bearer'
 const PERSIST = import.meta.env.VITE_TOKEN_PERSIST !== 'false'
 
 let memoryToken = null
+let memoryPlatformToken = null
 
 function readStorage() {
   if (!PERSIST) return null
@@ -53,6 +63,31 @@ export const authStorage = {
   clearToken() {
     memoryToken = null
     writeStorage(null)
+  },
+
+  /** 老师平台凭证（课程/视频等直连接口使用）。 */
+  getPlatformToken() {
+    if (memoryPlatformToken) return memoryPlatformToken
+    try {
+      memoryPlatformToken = window.localStorage.getItem(PLATFORM_TOKEN_KEY)
+    } catch {
+      memoryPlatformToken = null
+    }
+    return memoryPlatformToken
+  },
+
+  setPlatformToken(token) {
+    memoryPlatformToken = token || null
+    try {
+      if (token) window.localStorage.setItem(PLATFORM_TOKEN_KEY, token)
+      else window.localStorage.removeItem(PLATFORM_TOKEN_KEY)
+    } catch {
+      /* 隐私模式忽略 */
+    }
+  },
+
+  clearPlatformToken() {
+    this.setPlatformToken(null)
   },
 }
 

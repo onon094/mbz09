@@ -6,6 +6,7 @@ import Pagination from '@/components/ui/Pagination.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import ErrorState from '@/components/ui/ErrorState.vue'
 import LoadingState from '@/components/ui/LoadingState.vue'
+import { isPlatformSessionExpired, needsLogin } from '@/api/error'
 import { useAuthStore, useLearningStore } from '@/stores'
 
 const learning = useLearningStore()
@@ -13,6 +14,25 @@ const auth = useAuthStore()
 
 const keyword = ref(learning.filters.keyword)
 let searchTimer = null
+
+/**
+ * 课程页是公开页（游客也能浏览平台课程目录），因此 401 不是「平台不可达」，
+ * 而是「这条数据需要登录」。两种失败要给出不同引导，不能一句「稍后重试」了事。
+ */
+const isLoginError = computed(() => needsLogin(learning.error))
+const isPlatformExpired = computed(() => isPlatformSessionExpired(learning.error))
+const loginTarget = computed(() => ({ name: 'login', query: { redirect: '/learning', reauth: isPlatformExpired.value ? '1' : undefined } }))
+
+const errorTitle = computed(() => (isLoginError.value ? '需要登录后查看' : '课程加载失败'))
+const errorDescription = computed(() => {
+  if (isPlatformExpired.value) {
+    return '本站登录仍然有效，但老师平台会话已过期。重新登录老师平台账号即可恢复已授权课程和练习。'
+  }
+  if (isLoginError.value) {
+    return '这一步需要老师平台账号登录后才能读取。登录后即可看到你已授权的课程。'
+  }
+  return '课程数据来自老师平台，可能暂时不可达。请稍后重试；若持续失败，请检查网络与平台服务状态。'
+})
 
 /** 输入防抖，避免逐字符请求。 */
 watch(keyword, (value) => {
@@ -35,7 +55,7 @@ function clearFilters() {
 }
 
 onMounted(() => {
-  learning.fetchCourses()
+  learning.fetchCourses({ force: auth.isAuthenticated })
 })
 
 onBeforeUnmount(() => {
@@ -47,10 +67,10 @@ onBeforeUnmount(() => {
   <div class="my-courses page">
     <header class="head">
       <div class="head__text">
-        <h1 class="head__title">课程</h1>
+        <h1 class="head__title">{{ auth.isAuthenticated ? '我的课程' : '公开课程' }}</h1>
         <p class="head__desc">
           {{ auth.isAuthenticated ? `${auth.displayName}，` : '' }}课程由老师平台维护，
-          这里实时读取平台的课程数据；课程学习、视频与进度仍在老师平台完成。
+          {{ auth.isAuthenticated ? '这里只展示当前账号已获授权的课程。' : '这里展示公开目录。' }}视频与进度请到老师平台查看。
         </p>
       </div>
       <div class="head__side">
@@ -74,6 +94,12 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <!-- 游客看得到公开课程目录，但练习/助教/已授权课程需要登录，这里先把边界说清楚 -->
+    <p v-if="!auth.isAuthenticated" class="guest-hint">
+      <span>你正在浏览老师平台的公开课程。登录后可看到已授权的课程，并使用练习与智能助教。</span>
+      <RouterLink :to="loginTarget" class="guest-hint__link">登录老师平台账号</RouterLink>
+    </p>
+
     <!-- 首次进入（尚未 loaded）也要显示骨架，否则会先闪一次空态 -->
     <LoadingState
       v-if="(!learning.loaded || learning.loading) && !learning.items.length && !learning.error"
@@ -84,14 +110,23 @@ onBeforeUnmount(() => {
     <ErrorState
       v-else-if="learning.error"
       :error="learning.error"
-      title="课程加载失败"
-      description="课程数据来自老师平台，可能暂时不可达。请稍后重试；若持续失败，请检查网络与平台服务状态。"
+      :title="errorTitle"
+      :description="errorDescription"
       @retry="learning.fetchCourses({ force: true })"
-    />
+    >
+      <template #actions>
+        <RouterLink v-if="isLoginError" :to="loginTarget" class="btn btn--primary">
+          去登录
+        </RouterLink>
+        <button v-else type="button" class="btn btn--primary" @click="learning.fetchCourses({ force: true })">
+          重试
+        </button>
+      </template>
+    </ErrorState>
 
     <EmptyState
       v-else-if="learning.isEmpty"
-      :title="learning.isFiltered ? '没有符合条件的课程' : '平台上暂时没有可显示的课程'"
+      :title="learning.isFiltered ? '没有符合条件的课程' : auth.isAuthenticated ? '当前账号暂无已授权课程' : '平台上暂时没有可显示的课程'"
       :description="
         learning.isFiltered
           ? '换个关键词后再试。'
@@ -236,6 +271,32 @@ onBeforeUnmount(() => {
 .pager {
   margin-top: var(--sp-5);
   border-top: 1px solid var(--border);
+}
+
+.guest-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--brand-50);
+  border: 1px solid var(--brand-100);
+  border-radius: var(--radius);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.guest-hint__link {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--brand-700);
+}
+
+.guest-hint__link:hover {
+  text-decoration: underline;
 }
 
 .search__input::placeholder {

@@ -5,6 +5,11 @@
 export const ERROR_CODES = {
   VALIDATION_ERROR: 'VALIDATION_ERROR',
   UNAUTHORIZED: 'UNAUTHORIZED',
+  /**
+   * 老师平台会话失效：本站登录仍然有效，只需重新走一次平台登录。
+   * 必须与 UNAUTHORIZED 分开处理，否则一次下游失败会被升级成整站登出。
+   */
+  PLATFORM_SESSION_EXPIRED: 'PLATFORM_SESSION_EXPIRED',
   FORBIDDEN: 'FORBIDDEN',
   NOT_FOUND: 'NOT_FOUND',
   CONFLICT: 'CONFLICT',
@@ -105,6 +110,20 @@ function withFlag(obj) {
 
 export function isUnauthorized(error) {
   return error?.code === ERROR_CODES.UNAUTHORIZED || error?.status === 401
+}
+
+/** 平台 token 失效：需要重新登录平台，但本站会话不应被清掉。 */
+export function isPlatformSessionExpired(error) {
+  return error?.code === ERROR_CODES.PLATFORM_SESSION_EXPIRED
+}
+
+/** 需要「去登录」的错误：本站未登录/失效，或平台会话过期。 */
+export function needsLogin(error) {
+  return (
+    error?.code === ERROR_CODES.UNAUTHORIZED ||
+    error?.code === ERROR_CODES.PLATFORM_SESSION_EXPIRED ||
+    error?.status === 401
+  )
 }
 
 export function isForbidden(error) {

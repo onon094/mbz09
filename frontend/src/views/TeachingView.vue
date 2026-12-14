@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { ERROR_CODES } from '@/api/error'
-import { courseSource, teachingApi } from '@/api'
+import { teachingApi } from '@/api'
 import DocReader from '@/components/teaching/DocReader.vue'
 import MarkdownBody from '@/components/teaching/MarkdownBody.vue'
 import SourceRefList from '@/components/teaching/SourceRefList.vue'
@@ -24,12 +24,10 @@ const router = useRouter()
 
 const QUESTION_MAX = 2000
 
-/* ---------- 课程与会话 ---------- */
-const courses = ref([])
-const coursesLoading = ref(true)
-const coursesError = ref('')
-const courseId = ref('')
-
+/* ---------- 会话 ----------
+ * 2026-12-14 裁决：助教不再要求选课，默认检索知识库里的全部课件。
+ * 因此这里没有 courseId，也没有课程下拉；提问只依赖登录态。
+ */
 const conversations = ref([])
 const conversationsLoading = ref(true)
 const conversationId = ref(null)
@@ -57,13 +55,9 @@ const documentData = ref(null)
 const readerFocus = ref(null)
 const docCache = new Map()
 
-const activeCourse = computed(() => courses.value.find((course) => course.id === courseId.value) || null)
+const QUICK_QUESTIONS = ['知识图谱解决了什么问题？', 'RAG 是如何检索资料的？', 'Redis 缓存穿透是什么？']
 
-const QUICK_QUESTIONS = ['本节的核心结论是什么？', '这个概念和前面章节有什么关系？', '有没有容易混淆的地方？']
-
-const canSend = computed(
-  () => Boolean(courseId.value) && question.value.trim().length > 0 && !sending.value,
-)
+const canSend = computed(() => question.value.trim().length > 0 && !sending.value)
 
 function readableError(error) {
   if (error?.code === ERROR_CODES.UNAUTHORIZED || error?.status === 401) {
@@ -92,20 +86,6 @@ function readableError(error) {
 }
 
 /* ---------- 初始化 ---------- */
-async function loadCourses() {
-  coursesLoading.value = true
-  coursesError.value = ''
-  try {
-    courses.value = await courseSource.myCourses()
-    if (!courseId.value && courses.value.length) courseId.value = courses.value[0].id
-  } catch (error) {
-    coursesError.value = readableError(error)
-    courses.value = []
-  } finally {
-    coursesLoading.value = false
-  }
-}
-
 async function loadConversations() {
   conversationsLoading.value = true
   try {
@@ -120,7 +100,7 @@ async function loadConversations() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadCourses(), loadConversations()])
+  await loadConversations()
 
   const queryId = route.query.conversation_id
   if (typeof queryId === 'string' && queryId) await openConversation(queryId)
@@ -148,9 +128,6 @@ async function openConversation(id) {
       feedback: '',
       course_id: item.course_id,
     }))
-
-    const fromMessage = messages.value.find((item) => item.role === 'user' && item.course_id)
-    if (fromMessage?.course_id) courseId.value = String(fromMessage.course_id)
 
     syncQuery(id)
     scrollToBottom()
@@ -203,10 +180,6 @@ async function scrollToBottom() {
 async function send() {
   const text = question.value.trim()
   if (!text) return
-  if (!courseId.value) {
-    sendError.value = '请先选择课程，助教只回答所选课程的课件内容。'
-    return
-  }
   if (text.length > QUESTION_MAX) {
     sendError.value = `问题不能超过 ${QUESTION_MAX} 字`
     return
@@ -229,6 +202,8 @@ async function runAsk(text, assistantMessage = null) {
   target.streaming = true
   target.error = ''
   target.answer_type = null
+  target.from_cache = false
+  target.kb_scope = ''
   target.source_refs = []
   sending.value = true
   abortController = new AbortController()
@@ -237,7 +212,7 @@ async function runAsk(text, assistantMessage = null) {
 
   try {
     await teachingApi.askStream(
-      { courseId: courseId.value, question: text, conversationId: conversationId.value },
+      { question: text, conversationId: conversationId.value },
       {
         onDelta: (chunk) => {
           received += chunk
@@ -250,6 +225,8 @@ async function runAsk(text, assistantMessage = null) {
           target.source_refs = answer.source_refs || []
           target.message_id = answer.message_id
           target.from_cache = Boolean(answer.from_cache)
+          target.kb_scope = answer.kb_scope || ''
+          target.kb_course_id = answer.kb_course_id || ''
           if (!conversationId.value && answer.conversation_id) {
             conversationId.value = answer.conversation_id
             syncQuery(answer.conversation_id)
@@ -271,7 +248,6 @@ async function runAsk(text, assistantMessage = null) {
     if (!received) {
       try {
         const answer = await teachingApi.ask({
-          courseId: courseId.value,
           question: text,
           conversationId: conversationId.value,
         })
@@ -279,6 +255,9 @@ async function runAsk(text, assistantMessage = null) {
         target.answer_type = answer.answer_type
         target.source_refs = answer.source_refs || []
         target.message_id = answer.message_id
+        target.from_cache = Boolean(answer.from_cache)
+        target.kb_scope = answer.kb_scope || ''
+        target.kb_course_id = answer.kb_course_id || ''
         if (!conversationId.value && answer.conversation_id) {
           conversationId.value = answer.conversation_id
           syncQuery(answer.conversation_id)
@@ -405,20 +384,8 @@ watch(readerOpen, (value) => {
 
 <template>
   <div class="teaching" :class="{ 'has-reader': readerOpen }">
-    <!-- 左：课程与历史会话 -->
+    <!-- 左：历史会话（不再有课程选择） -->
     <aside class="side">
-      <section class="side__block">
-        <p class="side__label">答疑课程</p>
-        <p v-if="coursesLoading" class="side__hint">正在加载课程…</p>
-        <p v-else-if="coursesError" class="side__error" role="alert">{{ coursesError }}</p>
-        <p v-else-if="!courses.length" class="side__hint">当前账号还没有已购课程。</p>
-        <select v-else v-model="courseId" class="side__select" aria-label="选择答疑课程">
-          <option v-for="course in courses" :key="course.id" :value="course.id">
-            {{ course.title }}
-          </option>
-        </select>
-      </section>
-
       <button type="button" class="btn btn--primary side__new" :disabled="sending" @click="newConversation">
         新建对话
       </button>
@@ -449,7 +416,7 @@ watch(readerOpen, (value) => {
         <div>
           <h1 class="chat__title">智能助教</h1>
           <p class="chat__sub">
-            {{ activeCourse ? `围绕「${activeCourse.title}」答疑，回答带课件出处` : '请先选择课程' }}
+            知识库内全部课件均可答疑，学习问题会标注课件出处
           </p>
         </div>
       </header>
@@ -463,7 +430,7 @@ watch(readerOpen, (value) => {
         <div v-if="!messages.length && !messagesLoading" class="welcome">
           <p class="welcome__title">你好，我是这门课的智能助教</p>
           <p class="welcome__desc">
-            我只依据所选课程的课件回答，答案里的 [1] 可以点开查看原文；课件里没有依据时我会直接说明，不编造。
+            我可以讲解课件里的知识点。点击答案中的 [1] 可以查看原文。报名和售后问题请找右下角的智能客服。
           </p>
           <div class="welcome__quick">
             <button
@@ -499,8 +466,8 @@ watch(readerOpen, (value) => {
                 <p v-if="message.answer_type === 'degraded'" class="banner banner--warn">
                   当前讲解服务暂时繁忙，以下为检索到的相关课件原文片段供参考。
                 </p>
-                <p v-else-if="message.answer_type === 'not_found'" class="banner banner--muted">
-                  当前所选课程的课件中暂未找到可靠依据，未为您编造答案。
+                <p v-else-if="message.answer_type === 'not_found' && message.kb_scope && message.kb_scope !== 'skipped'" class="banner banner--muted">
+                  知识库的课件中暂未找到相关依据，未为您编造答案。
                 </p>
 
                 <MarkdownBody
@@ -569,7 +536,7 @@ watch(readerOpen, (value) => {
           rows="2"
           :maxlength="QUESTION_MAX"
           placeholder="输入你的问题，Enter 发送，Shift + Enter 换行"
-          :disabled="!courseId || sending"
+          :disabled="sending"
           @keydown="onKeydown"
         />
         <div class="composer__side">
@@ -643,17 +610,6 @@ watch(readerOpen, (value) => {
 .side__error {
   font-size: 12px;
   color: var(--danger-600);
-}
-
-.side__select {
-  height: 36px;
-  padding: 0 var(--sp-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  font: inherit;
-  font-size: 13px;
-  color: var(--text);
 }
 
 .side__new {

@@ -1,9 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
+import { teachingApi } from '@/api'
 import { resetMockTeaching } from '@/mocks/fixtures/teaching'
 import { routes } from '@/router/routes'
 import TeachingView from '@/views/TeachingView.vue'
@@ -23,8 +24,8 @@ async function mountView() {
   await router.isReady()
 
   const wrapper = mount(TeachingView, { global: { plugins: [pinia, router] } })
-  // 必须等课程加载完（副标题变成「围绕…答疑」），否则 send 会停在「请先选择课程」
-  await waitFor(() => wrapper.find('.chat__sub').text().includes('围绕'))
+  // 不再有课程选择，等副标题渲染即可开始提问
+  await waitFor(() => wrapper.find('.chat__sub').text().includes('知识库'))
   return { wrapper, router }
 }
 
@@ -47,6 +48,23 @@ async function ask(wrapper, text) {
 
 beforeEach(() => {
   resetMockTeaching()
+})
+
+describe('智能助教页 · 不再要求选课（2026-12-14 裁决）', () => {
+  it('左侧没有课程下拉，直接可提问', async () => {
+    const { wrapper } = await mountView()
+
+    expect(wrapper.find('select').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('答疑课程')
+    expect(wrapper.find('textarea').attributes('disabled')).toBeUndefined()
+  })
+
+  it('副标题与欢迎语都是「知识库全部课件」口径', async () => {
+    const { wrapper } = await mountView()
+
+    expect(wrapper.find('.chat__sub').text()).toContain('知识库内全部课件')
+    expect(wrapper.text()).not.toContain('所选课程')
+  })
 })
 
 describe('智能助教页', () => {
@@ -102,6 +120,28 @@ describe('智能助教页', () => {
     expect(wrapper.find('.reader').text()).toContain('00_知识图谱（演示课件）')
     // quote 命中的原文被标记出来，供用户核对
     expect(wrapper.findAll('.quote-mark').length).toBeGreaterThan(0)
+  })
+
+  it('未检索的引导语不显示查无资料，缓存回答显示标记', async () => {
+    const { wrapper } = await mountView()
+    const stream = vi.spyOn(teachingApi, 'askStream')
+    try {
+      stream.mockImplementationOnce(async (_, { onDone }) => {
+        onDone({ answer: '你好，请告诉我你在学什么。', answer_type: 'not_found', kb_scope: 'skipped' })
+      })
+      await ask(wrapper, '你好')
+      await waitFor(() => wrapper.text().includes('请告诉我你在学什么'))
+      expect(wrapper.find('.banner--muted').exists()).toBe(false)
+      expect(wrapper.find('.refs').exists()).toBe(false)
+      stream.mockImplementationOnce(async (_, { onDone }) => {
+        onDone({ answer: '课程回答', answer_type: 'grounded', kb_scope: 'all', from_cache: true })
+      })
+      await ask(wrapper, 'Redis 是什么？')
+      await waitFor(() => wrapper.find('.cache-tag').exists())
+      expect(wrapper.find('.cache-tag').text()).toContain('命中课件缓存')
+    } finally {
+      stream.mockRestore()
+    }
   })
 
   it('问题为空时不发请求，也不插入气泡', async () => {

@@ -13,12 +13,19 @@ _CJK_SEQ_RE = re.compile(r"[\u4e00-\u9fff]+")
 
 
 def tokenize_for_bm25(text: str) -> list[str]:
-    """中英文混合分词：英文/代码按标识符切分，中文按单字+二元组切分。"""
+    """中英文混合分词：英文/代码按标识符切分，中文按**二元组**切分。
+
+    刻意不再输出单字：中文单字（"的""是""天""气"）在 1600+ 切片里几乎处处命中，
+    IDF 被拉平后 BM25 分数失去区分度——实测「今天天气怎么样」得分 69，
+    比真正相关的「过拟合是什么」还高，导致拒答阈值完全失效。
+    只有一个汉字的片段（如单独一个"熵"）仍保留该字，避免短查询零召回。
+    """
     tokens = [tok.lower() for tok in _ALNUM_TOKEN_RE.findall(text)]
     for seq in _CJK_SEQ_RE.findall(text):
-        tokens.extend(list(seq))
-        if len(seq) >= 2:
-            tokens.extend(seq[i : i + 2] for i in range(len(seq) - 1))
+        if len(seq) == 1:
+            tokens.append(seq)
+            continue
+        tokens.extend(seq[i : i + 2] for i in range(len(seq) - 1))
     return tokens
 
 
@@ -41,10 +48,23 @@ class LocalBM25KeywordRetriever:
 
     async def _load_course_chunks(
         self,
-        course_id: str,
+        course_id: str | None,
         published_versions: dict[str, int],
     ) -> list[tuple[DocumentChunk, Counter[str], int]]:
-        docs = await self._document_repo.list_ready_by_course(course_id)
+        # course_id 为 None：全知识库语料（助教取消选课后的默认行为）。
+        # 注意：这里必须真的走全库，否则 BM25 通道恒为 0 命中，混合检索退化成纯向量。
+        if course_id is None:
+            list_ready_all = getattr(self._document_repo, "list_ready_all", None)
+            if list_ready_all is not None:
+                docs = await list_ready_all()
+            else:
+                docs = [
+                    doc
+                    for doc in await self._document_repo.list_all()
+                    if doc.indexed_at is not None and (doc.chunk_count or 0) > 0
+                ]
+        else:
+            docs = await self._document_repo.list_ready_by_course(course_id)
         entries: list[tuple[DocumentChunk, Counter[str], int]] = []
         for doc in docs:
             expected_ver = published_versions.get(doc.document_id)
@@ -76,7 +96,7 @@ class LocalBM25KeywordRetriever:
         self,
         query: str,
         *,
-        course_id: str,
+        course_id: str | None,
         published_versions: dict[str, int],
         top_k: int,
     ) -> list[RetrievedChunk]:

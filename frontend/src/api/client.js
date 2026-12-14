@@ -9,8 +9,12 @@ import { createMockAdapter } from '@/mocks/adapter'
 import { resolveMockHandler } from '@/mocks/registry'
 
 import { authStorage } from './authStorage'
-import { ERROR_CODES, isUnauthorized, normalizeError } from './error'
-
+import {
+  ERROR_CODES,
+  isPlatformSessionExpired,
+  isUnauthorized,
+  normalizeError,
+} from './error'
 export const BASE_URL = import.meta.env.VITE_API_BASE || '/api/v1'
 const TIMEOUT = Number(import.meta.env.VITE_API_TIMEOUT || 60000)
 
@@ -51,7 +55,20 @@ export function createClient() {
     (response) => response.data,
     (error) => {
       const normalized = normalizeError(error)
-      if (isUnauthorized(normalized) && typeof window !== 'undefined') {
+      /**
+       * 只有「本站会话失效」才清凭证并广播登出：
+       * - `PLATFORM_SESSION_EXPIRED` 是下游平台 token 过期，本站 JWT 仍然有效，
+       *   清掉本站会话会把一次下游失败升级成整站登出；
+       * - 游客本地没有 token，命中的 401 只代表「这个接口需要登录」，不必广播；
+       * - 其余请求照常把错误交给调用方，由页面决定引导登录还是重试。
+       */
+      const hadToken = typeof window !== 'undefined' && Boolean(authStorage.getToken())
+      if (
+        isUnauthorized(normalized) &&
+        hadToken &&
+        !isPlatformSessionExpired(normalized) &&
+        typeof window !== 'undefined'
+      ) {
         authStorage.clearToken()
         window.dispatchEvent(new CustomEvent('mbz:unauthorized'))
       }

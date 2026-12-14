@@ -13,6 +13,10 @@ export const usePermissionsStore = defineStore('permissions', {
   getters: {
     permissionSet() {
       const auth = useAuthStore()
+      // 后端 /auth/me 的 permissions 优先（数据库是唯一事实来源），
+      // 前端 roles→权限映射只在离线/Mock 时兜底，避免两边权限码漂移。
+      const backend = auth.backendPermissions
+      if (backend.length) return backend
       return permissionsOfRoles(auth.roles)
     },
 

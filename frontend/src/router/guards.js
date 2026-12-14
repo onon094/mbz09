@@ -25,7 +25,9 @@ export function setupRouterGuards(router) {
       return auth.isBackoffice ? { name: 'admin-dashboard' } : { name: 'home' }
     }
 
-    if (to.meta.guestOnly && auth.isAuthenticated) {
+    // 平台凭证过期时本站 JWT 仍然有效，允许显式重新登录恢复授权。
+    const reauth = to.name === 'login' && to.query.reauth === '1'
+    if (to.meta.guestOnly && auth.isAuthenticated && !reauth) {
       return auth.isBackoffice ? { name: 'admin-dashboard' } : { name: 'home' }
     }
 

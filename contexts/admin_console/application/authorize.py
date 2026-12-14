@@ -23,6 +23,11 @@ PERM_PRACTICE_READ = "admin:practice:read"
 PERM_USER_READ = "admin:user:read"
 PERM_USER_WRITE = "admin:user:write"
 
+#: 三期：FAQ 管理（FR-032）与操作审计查询
+PERM_FAQ_READ = "admin:faq:read"
+PERM_FAQ_WRITE = "admin:faq:write"
+PERM_AUDIT_READ = "admin:audit:read"
+
 ALL_PERMISSIONS: tuple[str, ...] = (
     PERM_LEAD_READ,
     PERM_LEAD_FOLLOW,
@@ -33,6 +38,9 @@ ALL_PERMISSIONS: tuple[str, ...] = (
     PERM_PRACTICE_READ,
     PERM_USER_READ,
     PERM_USER_WRITE,
+    PERM_FAQ_READ,
+    PERM_FAQ_WRITE,
+    PERM_AUDIT_READ,
 )
 
 

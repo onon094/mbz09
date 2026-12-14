@@ -20,7 +20,8 @@ class SourceRefSchema(BaseModel):
 
 
 class AskRequest(BaseModel):
-    course_id: str = Field(..., min_length=1, max_length=128)
+    #: 不传 = 检索知识库全部课件（产品口径：助教不要求选课）
+    course_id: str | None = Field(default=None, max_length=128)
     question: str = Field(..., min_length=1, max_length=2000)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
 
@@ -33,6 +34,10 @@ class AskResponse(BaseModel):
     from_cache: bool
     source_refs: list[SourceRefSchema]
     created_at: datetime
+    #: 实际检索用的知识库课程；None = 全知识库（助教默认不选课）
+    kb_course_id: str | None = None
+    #: all（全库，默认）| course（限定课程）| fallback（课程无课件退回全库）| empty（知识库为空）
+    kb_scope: str = "all"
 
 
 class AnchorItemSchema(BaseModel):

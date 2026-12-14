@@ -65,6 +65,8 @@ async def ask_question(
         from_cache=result.from_cache,
         source_refs=[SourceRefSchema(**ref.to_dict()) for ref in result.source_refs],
         created_at=result.created_at,
+        kb_course_id=result.kb_course_id,
+        kb_scope=result.kb_scope,
     )
 
 
@@ -80,6 +82,7 @@ async def ask_question_stream(
         raise ValidationError("问题不能为空")
     auth_ctx = extract_auth_context(request)
     # 预先完成权限校验，拒绝时直接返回标准 403 JSON，不开启 SSE 流
+    # 未选课（course_id 为空）时 ensure_course_access 直接放行：全库检索只依赖登录态
     await service.ensure_course_access(principal.user_id, payload.course_id, auth_ctx)
 
     async def event_stream():

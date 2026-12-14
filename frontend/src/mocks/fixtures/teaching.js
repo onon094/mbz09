@@ -210,7 +210,7 @@ function appendMessages(conversationId, courseId, question, answer) {
   conversations.set(conversationId, found)
 }
 
-export function mockAsk({ course_id: courseId, question, conversation_id: conversationId }) {
+export function mockAsk({ course_id: courseId = '', question, conversation_id: conversationId } = {}) {
   const text = String(question || '')
   const id = conversationId || `conv-${Date.now()}`
 

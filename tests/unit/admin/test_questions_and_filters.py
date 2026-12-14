@@ -85,14 +85,18 @@ def test_questions_pass_filters_and_clamp() -> None:
 
 
 # ---------------------------------------------------------------- 会话来源必填
-def test_conversation_source_is_required() -> None:
-    """docs §5：会话分来源码不能自动换成全来源权限。"""
-    with pytest.raises(InvalidFilterError):
-        asyncio.run(
-            ListConversations(FakeConversationRepo()).execute(
-                granted=frozenset({PERM_CONVERSATION_READ}), source=None
-            )
+def test_conversation_source_optional_means_all() -> None:
+    """2026-12-14 起 source 可省略=全部来源。
+
+    后台只有一个 admin:conversation:read 权限，不存在「来源级」细分权限；
+    此前强制 source 导致前端「全部」视图直接 422，属于契约过严。
+    """
+    page = asyncio.run(
+        ListConversations(FakeConversationRepo()).execute(
+            granted=frozenset({PERM_CONVERSATION_READ}), source=None
         )
+    )
+    assert page.total == 0
 
 
 def test_conversation_source_must_be_known() -> None:

@@ -270,3 +270,42 @@ class PageResult:
     page: int
     page_size: int
     total: int
+
+
+@dataclass(frozen=True)
+class FaqItem:
+    """销售助手 FAQ 词条（FR-032）。"""
+
+    faq_id: str
+    category: str
+    question: str
+    answer: str
+    keywords: str
+    status: str
+    published_rev: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class FaqRebuildResult:
+    """FAQ 发布（DB → 检索文件）的结果。"""
+
+    published: int
+    disabled: int
+    total_chars: int
+    target_path: str
+
+
+@dataclass(frozen=True)
+class AuditLogItem:
+    """操作审计投影（operation_log 只读）。"""
+
+    audit_id: str
+    operator_id: str
+    action: str
+    target_type: str
+    target_id: str
+    before: dict | None
+    after: dict | None
+    created_at: datetime
