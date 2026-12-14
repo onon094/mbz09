@@ -16,7 +16,9 @@ htmlcov
 data
 tmp
 logs
-docs
+.workbuddy
+# 部署手册含示例配置，不进入镜像；其他 docs 可能被助教知识库读取，保留。
+docs/部署指南-阿里云ECS-4核8G.md
 frontend/node_modules
 frontend/dist
 api-front-dev

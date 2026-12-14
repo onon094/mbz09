@@ -486,10 +486,24 @@ MILVUS_URI=./data/vector.db
 MILVUS_TOKEN=
 MILVUS_TIMEOUT=10
 
-# ===== 外部平台（先留空，用本地 admin 登录） =====
-PLATFORM_API_BASE_URL=
+# ===== 外部平台（完整功能/平台账号登录） =====
+PLATFORM_API_BASE_URL=https://www.mbz-edu.cn
+PLATFORM_USE_SYSTEM_PROXY=false
+# 平台账号是主身份；true 才允许平台登录失败时回退本地 admin（应急）
+LOCAL_LOGIN_ENABLED=true
+# 需要后台权限的平台手机号，逗号分隔；不用平台管理员可留空
+PLATFORM_ADMIN_MOBILES=
+PLATFORM_TOKEN_TTL_SECONDS=604800
 COURSE_API_BASE_URL=
 COURSE_API_TIMEOUT=10
+
+# ===== 助教 / 后台知识库 =====
+TA_DOCS_ROOT=docs
+ADMIN_DOCS_ROOT=docs
+TA_KB_ADMIN_ROLES=admin,super_admin,kb_admin
+TA_KB_ENDPOINTS_ENABLED=true
+SALES_FAQ_PATH=contexts/sales_assistant/data/faq.md
+TA_MIN_SEMANTIC_SIM=0.45
 
 # ===== Embedding / Rerank（本次不启用） =====
 EMBEDDING_API_KEY=CHANGE_ME_EMBEDDING_KEY
@@ -536,7 +550,7 @@ ls -l /opt/mbz/app/.env
 
 > `CORS_ALLOWED_ORIGINS` 的方括号和引号要保留：`["http://你的IP"]`。不要写成裸 URL。
 >
-> 本次 `PLATFORM_API_BASE_URL` 留空，使用本地 `admin` 登录。以后要接老师平台账号，再填 `https://www.mbz-edu.cn`。
+> `PLATFORM_API_BASE_URL` 填 `https://www.mbz-edu.cn` 后，登录会走老师平台校验。为了保留本地 `admin` 应急入口，模板里把 `LOCAL_LOGIN_ENABLED=true`；平台管理员需要把手机号填到 `PLATFORM_ADMIN_MOBILES`。如果只做本地演示，也可以把平台地址留空，本地 admin 可登录，但课程/视频等平台功能不可用。
 
 ### 7.4 校验 Compose 配置
 
@@ -1251,7 +1265,7 @@ docker compose -f /opt/mbz/app/docker-compose.prod.yml ps
 流程：
 
 ```text
-Gitee 仓库 push master
+Gitee 仓库 push master / 合并 PR 到 master
    → Gitee WebHook
    → POST http://公网IP/hooks/gitee
    → mbz-web 容器里的 Nginx
@@ -1384,9 +1398,18 @@ unauthorized
 2. 填写：
    - URL：`http://你的公网IP/hooks/gitee`
    - WebHook 密码 / 签名密钥：填入 15.3 的 `<WEBHOOK_SECRET>`
-   - 触发事件：勾选 **Push**（只需要 Push）
+   - 触发事件：勾选 **Push** 和 **Pull Request**（合并 PR 时 Gitee 可能只发 Pull Request 的 Merge Request Hook，不一定同时有 Push；两个都勾最稳）
    - 保存。
 3. 如果界面有“签名密钥”选项，优先用**签名方式**；没有就使用密码方式。接收器两种都支持。
+
+> 合并 PR 时的触发规则（接收器已兼容两种情况）：
+>
+> - Push：必须是 `refs/heads/master` 才部署；
+> - Pull Request：只有 `action=merge/merged` 且目标分支是 `master` 才部署；
+> - 新建 PR、更新 PR、关闭 PR、合到其他分支，都只返回 202 ignored，不部署；
+> - 同一次合并如果同时收到 Push 和 Pull Request，按 merge commit 在 5 分钟内去重，不会重复部署。
+>
+> 以后修改了 `deploy/gitee_webhook.py` 或 `/opt/mbz/webhook/webhook.env` 后，必须执行 `systemctl restart mbz-webhook` 才会生效；WebHook 自动部署只会 `git pull` 代码，不会重启这个 systemd 服务。
 
 > Gitee WebHook 是 HTTP（当前没有 HTTPS）。签名方式不会在网络上传输密钥本身；密码方式在 HTTPS 前不建议长期使用。
 > 以后绑定域名并配置 HTTPS 后，把 WebHook URL 改成 `https://你的域名/hooks/gitee`。
@@ -1438,6 +1461,8 @@ curl -s http://127.0.0.1/api/v1/health/ready
 ```
 
 > 重要：WebHook 返回 `202 deploy started` 只表示“已接受并开始部署”，不代表部署成功。**部署是否成功要看 `/opt/mbz/backup/webhook.log` 和健康检查**。
+>
+> 如果你们平时是通过 PR 合并上线，建议再合并一个只改文档的小 PR 验证：`journalctl -u mbz-webhook` 应出现 `accepted pull request merged into master` 或 `accepted push refs/heads/master`，随后 `webhook.log` 出现 `部署成功`。
 
 ### 15.8 关于单元测试（暂不作为门禁）
 
@@ -1530,6 +1555,109 @@ dc up -d
 - 接收器以 root 运行，能执行部署脚本；Gitee 账号建议开二次验证，仓库只给可信成员写权限。
 - 没有自动回滚；WebHook 的 202 不代表部署成功，部署结果看 `webhook.log` 和健康检查。
 - Gitee 企业版用户可参考 `deploy/optional/gitee-go-enterprise.MasterPipeline.yml`，把它复制回 `.workflow/` 后按企业版主机组流程使用；个人仓库不要启用它。
+
+### 15.11 合并功能分支后的更新检查（重要）
+
+> 2026-12-14 合并 `demo` 代码时，`requirements.txt` 被替换成了一份未锁定的演示依赖列表：缺少 `asyncmy`，还包含 `torch`、`transformers`、`langchain`、`pandas` 等。生产 Docker 构建只读 `requirements.txt`，不读 `pyproject.toml`，直接合并会导致构建巨大/失败，或 API 连不上 MySQL。以后合并功能分支，必须按本节检查。
+
+#### 1. 检查 `requirements.txt`
+
+生产镜像的依赖是 `requirements.txt`。合并后要求它与 `pyproject.toml` 的运行时依赖一致，至少包含：
+
+```text
+fastapi==0.115.5
+python-multipart==0.0.32
+PyMuPDF==1.28.2
+uvicorn[standard]==0.32.0
+pydantic==2.9.2
+pydantic-settings==2.6.1
+python-dotenv==1.0.1
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+alembic==1.14.0
+redis==5.2.0
+httpx==0.27.2
+aiosqlite==0.20.0
+asyncmy==0.2.9
+openai==1.54.4
+PyJWT==2.9.0
+argon2-cffi==23.1.0
+jsonschema==4.23.0
+tzdata==2024.2
+```
+
+- 不要漏掉 `asyncmy`：Settings 使用 `mysql+asyncmy://`，缺了它 API 启动或连库会失败。
+- `torch`、`transformers`、`sentence-transformers`、`langchain`、`pandas`、`tiktoken` 等当前合并代码没有在启动路径使用，不要为了“全装上”放进生产镜像；会让镜像达到数 GB、构建很慢甚至失败。
+- 向量功能需要的 `pymilvus/milvus-lite` 仍在 `requirements-vector.txt`，是可选依赖；启用前还要给 `/app/data` 做持久化卷，不能只改依赖。
+
+#### 2. 合并新增环境变量
+
+合并后的 `.env.example` 新增了平台登录和助教知识库配置。**不要用 `.env.example` 覆盖现有 `.env`**，只把新键追加/修改到 `/opt/mbz/app/.env`：
+
+```text
+PLATFORM_API_BASE_URL=https://www.mbz-edu.cn
+PLATFORM_USE_SYSTEM_PROXY=false
+LOCAL_LOGIN_ENABLED=true
+PLATFORM_ADMIN_MOBILES=你的平台管理员手机号
+PLATFORM_TOKEN_TTL_SECONDS=604800
+TA_DOCS_ROOT=docs
+ADMIN_DOCS_ROOT=docs
+TA_KB_ADMIN_ROLES=admin,super_admin,kb_admin
+TA_KB_ENDPOINTS_ENABLED=true
+SALES_FAQ_PATH=contexts/sales_assistant/data/faq.md
+TA_MIN_SEMANTIC_SIM=0.45
+```
+
+- 设了 `PLATFORM_API_BASE_URL` 后，登录走老师平台；`LOCAL_LOGIN_ENABLED=true` 用于平台不可达时回退本地 admin。确认平台管理员可用后，可以把它改回 `false`（更严格）。
+- 平台管理员手机号填到 `PLATFORM_ADMIN_MOBILES`，否则平台账号默认是学员，看不到管理后台。
+- `LOCAL_LOGIN_ENABLED` 默认是 `false`；**只填平台地址不填本地回退时，本地 `admin` 将无法登录**。
+- 改了 `.env` 之后要重建 API 容器：`dc up -d --force-recreate api`。
+
+#### 3. 新数据库迁移
+
+合并后新增了迁移：
+
+- `0003_sales_faq`：`sales_faq` 表
+- `0004_llm_token_usage`：`llm_token_usage` 表
+
+WebHook 的 `ci-deploy.sh` 会先备份再执行 `init_db`，一般不需要手工迁移。部署完成后表数量应从 12 增加到 14（11 张业务表 + 2 张新表 + `alembic_version`）。如果迁移失败，先看 `webhook.log`，按第 10.4 节用部署前备份恢复。
+
+#### 4. 合并后的发布顺序
+
+在本地 Windows：
+
+```powershell
+cd "F:\Learning by wolin\pro-dev\mbz-dev-0923"
+git status --short
+# 先把本地未提交的 WebHook/Nginx/文档修改提交
+git add deploy/gitee_webhook.py deploy/nginx.prod.conf .dockerignore "docs/部署指南-阿里云ECS-4核8G.md"
+git commit -m "fix(webhook): support merged PR events and merged-code deployment notes"
+
+# 把远程合并后的 demo 代码合到本地
+git pull --no-rebase origin master
+
+# 此时按本节 1 修改 requirements.txt（恢复为上面的锁定列表）
+git add requirements.txt
+git commit -m "fix(deploy): pin runtime requirements after demo merge"
+git push origin master
+```
+
+服务器侧：
+
+```bash
+cd /opt/mbz/app
+# 等 WebHook 自动部署完成后再执行
+tail -n 100 /opt/mbz/backup/webhook.log
+systemctl restart mbz-webhook
+
+# 如果刚刚改了 .env
+dc up -d --force-recreate api
+
+dc ps
+curl -s http://127.0.0.1/api/v1/health/ready
+```
+
+> 如果合并 PR 后服务器没有自动更新，先检查 Gitee WebHook 的请求记录和 `journalctl -u mbz-webhook`。如果 `webhook.log` 显示仍在构建 `torch` 等大依赖，说明旧 `requirements.txt` 已经进入构建，等它结束或按当前修复流程处理后重新推送；不要同时再手工触发一次部署。
 
 ---
 

@@ -29,6 +29,9 @@ DEPLOY_SCRIPT = os.environ.get(
 )
 LOG_FILE = os.environ.get("WEBHOOK_LOG_FILE", "/opt/mbz/backup/webhook.log")
 
+# 最近一次触发的 commit 和时间；用于 Push 与 Pull Request 合并同时到达时去重。
+LAST_DEPLOY = {"commit": "", "time": 0.0}
+
 
 def sign(timestamp, secret):
     """按 Gitee 文档生成签名：HMAC-SHA256(secret, timestamp + "\\n" + secret)。"""
@@ -134,40 +137,81 @@ class WebhookHandler(BaseHTTPRequestHandler):
             return
 
         event = self.headers.get("X-Gitee-Event", "")
-        if event and "push" not in event.lower():
+        event_lower = event.lower()
+        hook_name = str(payload.get("hook_name", "")).lower()
+
+        is_push = "push" in event_lower or "push" in hook_name
+        is_pr = (
+            "merge request" in event_lower
+            or "pull request" in event_lower
+            or "merge_request" in hook_name
+        )
+        if not is_push and not is_pr:
             self.send_text(202, "ignored event")
             return
 
-        hook_name = str(payload.get("hook_name", ""))
-        if hook_name and "push" not in hook_name.lower():
-            self.send_text(202, "ignored hook")
-            return
-
-        repository = payload.get("repository") or {}
+        repository = payload.get("repository") or payload.get("project") or {}
         full_name = str(repository.get("full_name", "")).lower()
         if full_name and full_name != REPO_FULL_NAME:
             self.send_text(202, "ignored repository")
             return
 
-        ref = str(payload.get("ref", ""))
-        if not ref:
-            # WebHook 测试或非 push 数据；签名已通过，返回成功便于 Gitee 配置。
-            self.send_text(200, "ok")
-            return
-        if ref != "refs/heads/master":
-            self.send_text(202, "ignored branch")
-            return
-        if payload.get("deleted"):
-            self.send_text(202, "ignored delete")
+        if is_push:
+            ref = str(payload.get("ref", ""))
+            if not ref:
+                # WebHook 测试或非 push 数据；签名已通过，返回成功便于 Gitee 配置。
+                self.send_text(200, "ok")
+                return
+            if ref != "refs/heads/master":
+                self.send_text(202, "ignored branch")
+                return
+            if payload.get("deleted"):
+                self.send_text(202, "ignored delete")
+                return
+            commit = str(payload.get("after", ""))
+            label = "push %s" % ref
+        else:
+            pull_request = payload.get("pull_request") or {}
+            action = str(payload.get("action", "")).lower()
+            merged = (
+                bool(payload.get("merged"))
+                or bool(pull_request.get("merged"))
+                or str(payload.get("state", "")).lower() == "merged"
+                or str(pull_request.get("state", "")).lower() == "merged"
+                or action in ("merge", "merged")
+            )
+            if not merged:
+                self.send_text(202, "ignored pr action")
+                return
+
+            base = payload.get("base") or pull_request.get("base") or {}
+            if isinstance(base, dict):
+                target_branch = str(payload.get("target_branch") or base.get("ref", ""))
+            else:
+                target_branch = str(payload.get("target_branch") or base)
+            if target_branch.lower() != "master":
+                self.send_text(202, "ignored pr target")
+                return
+
+            commit = str(
+                payload.get("merge_commit_sha")
+                or pull_request.get("merge_commit_sha")
+                or payload.get("after")
+                or ""
+            )
+            label = "pull request merged into master"
+
+        if (
+            commit
+            and commit == LAST_DEPLOY["commit"]
+            and time.time() - LAST_DEPLOY["time"] < 300
+        ):
+            self.send_text(202, "duplicate")
             return
 
         print(
-            "%s accepted push %s %s"
-            % (
-                time.strftime("%Y-%m-%d %H:%M:%S"),
-                ref,
-                str(payload.get("after", ""))[:12],
-            )
+            "%s accepted %s %s"
+            % (time.strftime("%Y-%m-%d %H:%M:%S"), label, commit[:12])
         )
         sys.stdout.flush()
 
@@ -179,6 +223,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
             self.send_text(500, "deploy start failed")
             return
 
+        if commit:
+            LAST_DEPLOY["commit"] = commit
+            LAST_DEPLOY["time"] = time.time()
         self.send_text(202, "deploy started")
 
 
