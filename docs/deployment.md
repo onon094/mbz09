@@ -1,5 +1,7 @@
 # 部署说明（2026-12-12 协同修订）
 
+> 阿里云 ECS（4核8G / Alibaba Cloud Linux 3 / 公网 IP）的 Docker 逐步部署见：[阿里云 ECS Docker 部署手册](部署指南-阿里云ECS-4核8G.md)。本页仍是部署约束与上线检查单。
+
 本页区分当前可用开发基线与上线待办。原PostgreSQL/pgvector、多worker/容量数字和自动备用模型均为早期设想，不再作为本项目当前部署承诺。当前SQL目标为SQLite开发→MySQL8，向量为Milvus Lite开发→正式Milvus；具体上线环境由组长验证。
 
 ## 1. 当前本地启动

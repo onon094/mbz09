@@ -1,0 +1,20 @@
+# 由 Gitee WebHook 触发部署的 systemd 单元模板。
+# 安装：cp deploy/mbz-webhook.service /etc/systemd/system/
+#      systemctl daemon-reload && systemctl enable --now mbz-webhook
+[Unit]
+Description=MBZ Gitee WebHook receiver
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 /opt/mbz/app/deploy/gitee_webhook.py
+EnvironmentFile=/opt/mbz/webhook/webhook.env
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
