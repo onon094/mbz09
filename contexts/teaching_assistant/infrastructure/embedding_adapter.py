@@ -3,6 +3,7 @@
 from openai import AsyncOpenAI
 
 from shared.common.exception.errors import UpstreamError
+from shared.infrastructure.llm.usage import record_response_usage
 
 
 class OpenAICompatibleEmbeddingAdapter:
@@ -57,6 +58,10 @@ class OpenAICompatibleEmbeddingAdapter:
                 resp = await client.embeddings.create(**kwargs)
             except Exception as exc:
                 raise UpstreamError("Embedding 服务调用失败") from exc
+            # 向量化同样消耗 token，一并计入后台用量统计（kind=embedding）。
+            record_response_usage(
+                resp, model=self._model, source="teaching", kind="embedding"
+            )
             ordered = sorted(resp.data, key=lambda item: item.index)
             if len(ordered) != len(batch):
                 raise UpstreamError("Embedding 返回向量数量不匹配")

@@ -1,5 +1,7 @@
 """interface 依赖装配：把 SalesService 及它需要的端口、LLM、缓存、会话仓储组装起来（组合根）。"""
 
+import logging
+from functools import partial
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -13,6 +15,11 @@ from contexts.sales_assistant.infrastructure.course_adapter import (
 )
 from contexts.sales_assistant.infrastructure.faq_retriever import LocalFaqRetriever
 from contexts.sales_assistant.infrastructure.lead_repository import CrmLeadRepository
+from contexts.sales_assistant.infrastructure.vector_faq_retriever import (
+    AsyncLocalFaqRetriever,
+    VectorFaqRetriever,
+    _EmbeddingClient,
+)
 from contexts.sales_assistant.infrastructure.vip_reporter import FakeVipReporter
 from shared.infrastructure.web.dependencies import (
     cache_dependency,
@@ -20,12 +27,18 @@ from shared.infrastructure.web.dependencies import (
     get_course_http_client,
     get_current_identity,
     get_llm,
+    get_settings_dependency,
 )
 
 # 课程数据源开关：
 #   True  = 用本地假数据（MockCourseCatalogAdapter，读 data/mock_courses.json，开发/演示用）
 #   False = 调真实外部接口（CourseApiAdapter，联调/上线用，需接口负责人先确认参数）
 USE_FAKE_COURSE_API = True
+
+# FAQ 检索开关：
+#   True  = 向量检索（VectorFaqRetriever，用 embedding 做余弦相似度召回；缺配置/失败时自动降级）
+#   False = 本地字符串检索（LocalFaqRetriever，纯确定性代码，不联网）
+USE_VECTOR_FAQ = True
 
 
 def get_session_factory(request: Request):
@@ -40,12 +53,15 @@ def get_sales_service(
     identity: Annotated[object, Depends(get_current_identity)],
     cache: Annotated[object, Depends(cache_dependency("sales"))],
     session_factory: Annotated[object, Depends(get_session_factory)],
+    settings: Annotated[object, Depends(get_settings_dependency)],
 ) -> SalesService:
     """组装一个 SalesService（组合根）。
 
     说明：
     - 课程数据源用开关 USE_FAKE_COURSE_API 切换：假数据（开发/演示）或真实接口（联调/上线）。
-    - FAQ 用本地检索、VIP 用假上报（真实接口待确认）。
+    - FAQ 检索用开关 USE_VECTOR_FAQ 切换：向量检索（embedding 余弦相似度）或本地字符串检索；
+      向量检索在缺 embedding 配置 / 调用失败时都会自动降级回字符串检索，不拖垮对话。
+    - VIP 用假上报（真实接口待确认）。
     - 会话仓储复用公共 ConversationStore，身份来自 get_current_identity（登录用户验签 / sales 匿名访客用 X-Visitor-Id）。
     - 会话状态用模块隔离的缓存（cache_dependency("sales")）。
     """
@@ -55,12 +71,42 @@ def get_sales_service(
     else:
         course_catalog = CachedCourseCatalog(CourseApiAdapter(course_http), cache)  # 真实接口：分类树缓存
 
+    faq_retriever = _build_faq_retriever(settings)
+
     return SalesService(
-        llm=llm.ainvoke,  # LLMClient 的异步调用方法，签名和 ainvoke_llm 一致
+        # 固定来源标记，后台 token 用量里就能把销售对话与其他模块分开统计。
+        llm=partial(llm.ainvoke, source="sales"),
         course_catalog=course_catalog,
-        faq_retriever=LocalFaqRetriever(),
+        faq_retriever=faq_retriever,
         vip_report=FakeVipReporter(),
         lead_repository=CrmLeadRepository(session_factory),
         conversation_repository=ConversationRepository(conversations, identity),
         state_store=cache,
     )
+
+
+def _build_faq_retriever(settings):
+    """按开关 + 配置可用性构建 FAQ 检索器（组合根内部工具）。
+
+    - USE_VECTOR_FAQ 关闭 -> 本地字符串检索（异步包装）。
+    - 打开但缺 embedding 配置（api_key / model / base_url 任一为空）-> 同样回退本地，
+      并记一条 info，避免运行时才报错。
+    """
+    if not USE_VECTOR_FAQ:
+        return AsyncLocalFaqRetriever(LocalFaqRetriever())
+
+    api_key = settings.embedding_api_key.get_secret_value() if settings.embedding_api_key else ""
+    if not api_key or not settings.embedding_model or not settings.embedding_base_url:
+        logging.getLogger(__name__).info(
+            "vector_faq_disabled_no_embedding_config", extra={"reason": "embedding 配置不全"}
+        )
+        return AsyncLocalFaqRetriever(LocalFaqRetriever())
+
+    embedder = _EmbeddingClient(
+        api_key=api_key,
+        base_url=settings.embedding_base_url,
+        model=settings.embedding_model,
+        dimensions=settings.embedding_dim,
+        timeout=settings.embedding_timeout,
+    )
+    return VectorFaqRetriever(embedder)

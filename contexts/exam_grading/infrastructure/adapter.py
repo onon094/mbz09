@@ -145,7 +145,7 @@ class ExamGradingAdapter:
         async with semaphore:
             for attempt in range(MAX_RETRIES + 1):
                 try:
-                    text = await ainvoke_llm(messages)
+                    text = await ainvoke_llm(messages, source="exam_grading")
                     score, feedback = normalize_subjective_output(text, full_score)
                     if score is None:
                         raise ValueError("模型输出不是合法判分 JSON")

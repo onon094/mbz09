@@ -64,4 +64,4 @@ def test_compute_chapter_accuracy_uses_weighting() -> None:
     chapters = compute_chapter_accuracy(stats, CONFIG)
     assert len(chapters) == 1
     assert chapters[0].chapter_title == "递归"
-    assert chapters[0].accuracy.value == Decimal("0.5818")
+    assert chapters[0].accuracy.value == Decimal("0.58")  # D07：2 位

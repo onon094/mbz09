@@ -456,7 +456,7 @@ async def test_real_create_app_wiring_with_alembic_and_milvus_lite(
     async def fake_embed_texts(self, texts):
         return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
 
-    async def fake_ainvoke(self, messages, temperature=None):
+    async def fake_ainvoke(self, messages, temperature=None, *, source=None):
         return "多头注意力可以让模型同时关注不同表示子空间 [1]。"
 
     monkeypatch.setattr(OpenAICompatibleEmbeddingAdapter, "embed_texts", fake_embed_texts)

@@ -6,7 +6,6 @@
  * - 本系统后端（其余）：Bearer + `/api/v1`，契约见各模块前端需求文档。
  */
 import request, { BASE_URL } from './client'
-import { LEAD_STATUS, LEAD_STATUS_LABELS, adminApi } from './admin'
 import { analyticsApi } from './analytics'
 import { authApi } from './auth'
 import { courseSource } from './courseSource'
@@ -36,9 +35,6 @@ export {
   ensurePracticeToken,
   setPracticeIdentity,
   analyticsApi,
-  adminApi,
-  LEAD_STATUS,
-  LEAD_STATUS_LABELS,
   COURSE_STATUS,
 }
 

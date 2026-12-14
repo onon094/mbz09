@@ -118,24 +118,29 @@ describe('路由表（按使用场景划分）', () => {
     expect(byName['practice-result'].component).toBe(byName['exam-result'].component)
   })
 
-  it('后台线索与会话的列表、详情路由都指向真实页面', () => {
+  it('后台业务页已迁出主站，主站只保留一个入口页', () => {
     const byName = Object.fromEntries(routes.filter((r) => r.name).map((r) => [r.name, r]))
-    const detailNames = [
+
+    // 新后台是独立构建的单独应用（独立端口），主站不再有后台业务页
+    expect(byName['admin-portal'], 'admin-portal 入口页缺失').toBeTruthy()
+    expect(byName['admin-portal'].path).toBe('/admin')
+    expect(byName['admin-portal'].meta.layout).toBe(LAYOUT.BLANK)
+    expect(byName['admin-portal'].meta.requiresBackoffice).toBe(true)
+
+    const removed = [
+      'admin-dashboard',
       'admin-leads',
       'admin-lead-detail',
       'admin-conversations',
       'admin-conversation-detail',
+      'admin-questions',
+      'admin-knowledge',
+      'admin-settings',
+      'admin-monitor',
     ]
-
-    detailNames.forEach((name) => {
-      expect(byName[name], `${name} 路由缺失`).toBeTruthy()
-      expect(byName[name].meta.phase).toBeUndefined()
-      expect(byName[name].meta.requiresBackoffice).toBe(true)
+    removed.forEach((name) => {
+      expect(byName[name], `${name} 不应再出现在主站路由`).toBeUndefined()
     })
-
-    // 详情路径都要带参数，否则列表链接会撞到同一路由
-    expect(byName['admin-lead-detail'].path).toContain(':leadId')
-    expect(byName['admin-conversation-detail'].path).toContain(':conversationId')
   })
 
   it('已取消注册、账号绑定与后台用户/角色管理页面', () => {
@@ -176,11 +181,6 @@ describe('路由表（按使用场景划分）', () => {
       paths.indexOf('/practice/session/:practiceId'),
     )
     expect(paths.indexOf('/exam/history')).toBeLessThan(paths.indexOf('/exam/session/:practiceId'))
-    // 后台同理：列表要在详情之前
-    expect(paths.indexOf('/admin/leads')).toBeLessThan(paths.indexOf('/admin/leads/:leadId'))
-    expect(paths.indexOf('/admin/conversations')).toBeLessThan(
-      paths.indexOf('/admin/conversations/:conversationId'),
-    )
   })
 })
 
@@ -203,7 +203,7 @@ describe('布局解析', () => {
     expect(resolveLayout(byName.home)).toBe('student')
     expect(resolveLayout(byName.login)).toBe('blank')
     expect(resolveLayout(byName['video-learning'])).toBe('learning')
-    expect(resolveLayout(byName['admin-questions'])).toBe('admin')
+    expect(resolveLayout(byName['admin-portal'])).toBe('blank')
     expect(resolveLayout(byName['not-found'])).toBe('student')
   })
 })

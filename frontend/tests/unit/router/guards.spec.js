@@ -33,8 +33,8 @@ describe('路由守卫（体验层，真实权限由后端校验）', () => {
     expect(router.currentRoute.value.name).toBe('learning')
   })
 
-  it('后台未登录也统一跳登录页，不区分后台专用登录', async () => {
-    await router.push('/admin/questions')
+  it('后台入口未登录统一跳登录页，不区分后台专用登录', async () => {
+    await router.push('/admin')
     expect(router.currentRoute.value.name).toBe('login')
     expect(router.currentRoute.value.query.backoffice).toBe('1')
     expect(routes.some((route) => route.path === '/admin/login')).toBe(false)
@@ -46,51 +46,49 @@ describe('路由守卫（体验层，真实权限由后端校验）', () => {
     expect(router.currentRoute.value.name).toBe('learning')
   })
 
-  it('学员进入后台被拦截到 403', async () => {
+  it('学员进入后台入口被拦截到 403', async () => {
     useAuthStore().applyMockLogin(ROLE.STUDENT)
-    await router.push('/admin/questions')
+    await router.push('/admin')
     expect(router.currentRoute.value.name).toBe('forbidden')
   })
 
-  it('教师可访问题目管理，但不可访问客户线索', async () => {
-    const auth = useAuthStore()
-    auth.applyMockLogin(ROLE.TEACHER)
+  it('旧后台业务页已迁出主站，旧链接落到 404', async () => {
+    useAuthStore().applyMockLogin(ROLE.TEACHER)
 
+    // /admin/questions、/admin/leads 等业务页随后台前端一起迁出独立应用
     await router.push('/admin/questions')
-    expect(router.currentRoute.value.name).toBe('admin-questions')
+    expect(router.currentRoute.value.name).toBe('not-found')
 
     await router.push('/admin/leads')
-    expect(router.currentRoute.value.name).toBe('forbidden')
+    expect(router.currentRoute.value.name).toBe('not-found')
   })
 
-  it('销售不可访问题目管理', async () => {
+  it('销售也能进后台入口页，业务权限由独立后台按权限码自行校验', async () => {
     useAuthStore().applyMockLogin(ROLE.SALES)
-    await router.push('/admin/questions')
-    expect(router.currentRoute.value.name).toBe('forbidden')
+    await router.push('/admin')
+    expect(router.currentRoute.value.name).toBe('admin-portal')
   })
 
-  it('管理员可访问题目管理与会话记录', async () => {
+  it('管理员进入后台入口页（不再有站内业务页）', async () => {
     useAuthStore().applyMockLogin(ROLE.ADMIN)
 
-    await router.push('/admin/questions')
-    expect(router.currentRoute.value.name).toBe('admin-questions')
-
-    await router.push('/admin/conversations')
-    expect(router.currentRoute.value.name).toBe('admin-conversations')
+    await router.push('/admin')
+    expect(router.currentRoute.value.name).toBe('admin-portal')
   })
 
-  it('后台根路径重定向到数据概览', async () => {
+  it('后台根路径直接是独立门户入口页', async () => {
     useAuthStore().applyMockLogin(ROLE.ADMIN)
     await router.push('/admin')
-    expect(router.currentRoute.value.name).toBe('admin-dashboard')
+    expect(router.currentRoute.value.name).toBe('admin-portal')
   })
 
   it('已登录用户访问登录页时回到对应首页', async () => {
     const auth = useAuthStore()
 
+    // 后台页面迁出后，后台身份登录完也回个人主页，不再回站内后台
     auth.applyMockLogin(ROLE.ADMIN)
     await router.push('/login')
-    expect(router.currentRoute.value.name).toBe('admin-dashboard')
+    expect(router.currentRoute.value.name).toBe('home')
 
     auth.applyMockLogin(ROLE.STUDENT)
     await router.push('/login')

@@ -8,6 +8,7 @@ from shared.infrastructure.db.models.identity import (
     SysUser,
     SysUserRole,
 )
+from shared.infrastructure.db.models.llm_usage import LlmTokenUsage
 from shared.infrastructure.db.models.practice import (
     PracticeAnswer,
     PracticeQuestion,
@@ -29,4 +30,5 @@ __all__ = [
     "SalesFaq",
     "KnowledgeDocument",
     "ConversationMessage",
+    "LlmTokenUsage",
 ]

@@ -30,7 +30,7 @@ from pydantic import BaseModel, SecretStr
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from shared.common.exception.errors import AuthenticationError, RateLimitError
+from shared.common.exception.errors import AuthenticationError, BusinessError, RateLimitError
 from shared.infrastructure.db.models import SysRole, SysRolePermission, SysUser, SysUserRole
 from shared.infrastructure.security.identity import issue_visitor_token
 from shared.infrastructure.security.tokens import TokenService, verify_password
@@ -333,3 +333,41 @@ async def logout(
     await request.app.state.cache.delete(TOKEN_CACHE_KEY.format(user_id=identity.user_id))
     await request.app.state.cache.delete(PROFILE_CACHE_KEY.format(user_id=identity.user_id))
     return {"logged_out": True, "token_revoked": False}
+
+
+class PasswordChangeBody(BaseModel):
+    """改密：只对本站本地账号（有 password_hash）有效。"""
+
+    old_password: SecretStr
+    new_password: SecretStr
+
+
+@router.post("/password")
+async def change_password(
+    body: PasswordChangeBody,
+    identity: Annotated[object, Depends(get_current_user)],
+    db: Annotated[object, Depends(get_db)],
+):
+    """修改本人登录口令。
+
+    平台影子用户没有本站口令（`password_hash` 为空）：改密必须回老师平台操作，
+    这里明确拒绝并给出可执行提示，而不是静默失败。
+    """
+    from shared.infrastructure.security.tokens import hash_password
+
+    user = await db.get(SysUser, identity.user_id)
+    if user is None:
+        raise AuthenticationError()
+    if not user.password_hash:
+        raise BusinessError(
+            "平台账号请在老师平台修改密码", code="PASSWORD_MANAGED_BY_PLATFORM"
+        )
+    # 原口令错误必须是 400 而不是 401：此时 token 有效，返回 401 会被前端拦截器
+    # 当成「登录失效」直接清 token 踢回登录页，用户只是输错一次旧密码。
+    if not verify_password(body.old_password.get_secret_value(), user.password_hash):
+        raise BusinessError("原密码不正确", code="OLD_PASSWORD_MISMATCH")
+    if len(body.new_password.get_secret_value()) < 8:
+        raise BusinessError("新密码至少 8 位", code="WEAK_PASSWORD")
+    user.password_hash = hash_password(body.new_password.get_secret_value())
+    await db.commit()
+    return {"changed": True}

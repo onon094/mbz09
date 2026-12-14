@@ -309,3 +309,5 @@ class AuditLogItem:
     before: dict | None
     after: dict | None
     created_at: datetime
+    #: 操作人昵称（联表 sys_user 取 display_name；账号已删时回落到 operator_id）
+    operator_name: str | None = None

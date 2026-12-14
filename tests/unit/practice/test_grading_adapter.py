@@ -66,7 +66,7 @@ async def test_objective_questions_are_graded_locally(monkeypatch):
 
 
 async def test_subjective_uses_model_and_clamps_score(monkeypatch):
-    async def fake_llm(messages, temperature=None):
+    async def fake_llm(messages, temperature=None, *, source=None):
         assert "【批改】" in messages[0]["content"]
         return json.dumps({"score": 99, "feedback": "覆盖要点 2/3"})
 
@@ -84,7 +84,7 @@ async def test_subjective_uses_model_and_clamps_score(monkeypatch):
 
 
 async def test_model_failure_becomes_manual_review_with_null_score(monkeypatch):
-    async def fake_llm(messages, temperature=None):
+    async def fake_llm(messages, temperature=None, *, source=None):
         raise RuntimeError("timeout")
 
     monkeypatch.setattr(adapter_module, "ainvoke_llm", fake_llm)
@@ -103,7 +103,7 @@ async def test_model_failure_becomes_manual_review_with_null_score(monkeypatch):
 
 
 async def test_invalid_model_json_becomes_manual_review(monkeypatch):
-    async def fake_llm(messages, temperature=None):
+    async def fake_llm(messages, temperature=None, *, source=None):
         return "这不是 JSON"
 
     monkeypatch.setattr(adapter_module, "ainvoke_llm", fake_llm)

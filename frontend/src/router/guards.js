@@ -22,13 +22,14 @@ export function setupRouterGuards(router) {
 
     // 已登录还去公开页/登录页：按身份分流，避免「登录了却停在落地页」。
     if (to.name === 'landing' && auth.isAuthenticated) {
-      return auth.isBackoffice ? { name: 'admin-dashboard' } : { name: 'home' }
+      // 后台页面已迁到独立应用（/admin 只是入口页），登录后统一回个人主页。
+      return { name: 'home' }
     }
 
     // 平台凭证过期时本站 JWT 仍然有效，允许显式重新登录恢复授权。
     const reauth = to.name === 'login' && to.query.reauth === '1'
     if (to.meta.guestOnly && auth.isAuthenticated && !reauth) {
-      return auth.isBackoffice ? { name: 'admin-dashboard' } : { name: 'home' }
+      return { name: 'home' }
     }
 
     if (to.meta.requiresAuth && !auth.isAuthenticated) {

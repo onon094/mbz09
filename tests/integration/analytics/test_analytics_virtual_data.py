@@ -67,7 +67,7 @@ class FakeAttribution:
         )
 
         return AttributionResult(
-            reason=f"章节 {evidence.chapter_id} 需要加强",
+            reason=f"{evidence.display_title} 需要加强",
             actions=(
                 Action(
                     type="practice",
@@ -237,7 +237,7 @@ def test_profile_with_virtual_data(tmp_path: Path) -> None:
 
     assert profile.student_id == STUDENT
     # 6 条已判分且有对错（q1,q2,q3,q4,q5,q8），其中答对 2 条
-    assert profile.accuracy.value == Decimal("0.3333")
+    assert profile.accuracy.value == Decimal("0.33")  # D07：2 位（2/6）
     assert profile.subjective_avg == Decimal("8.0")
     # 活跃看最后一次作答动作（q7 未判分也算）
     assert profile.last_active_at.replace(tzinfo=timezone.utc) == _utc(2026, 12, 10, 12)

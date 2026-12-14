@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Query, Response, UploadFile
@@ -26,8 +27,12 @@ from ..application import (
     AddFollowUp,
     AssignUserRoles,
     CreateFaq,
+    CreatePermission,
+    CreateRole,
     CreateUser,
     DeleteFaq,
+    DeletePermission,
+    DeleteRole,
     DeleteUser,
     GetConversation,
     GetFaq,
@@ -35,28 +40,43 @@ from ..application import (
     GetKbStatus,
     GetLead,
     GetPracticeAnswers,
+    GetRuntimeConfig,
+    KbTasks,
     ListAuditLogs,
     ListConversations,
     ListDocuments,
     ListFaqCategories,
     ListFaqs,
     ListLeads,
+    ListPermissions,
     ListPracticeSessions,
     ListQuestions,
+    ListRoleMatrix,
     ListRoles,
     ListUsers,
+    PermissionTree,
     RebuildFaq,
     RebuildKnowledgeBase,
     ReplaceRolePermissions,
+    ResetUserPassword,
+    TokenUsage,
     TriggerIndexing,
     UpdateFaq,
+    UpdatePermission,
+    UpdateRole,
+    UpdateRuntimeConfig,
+    UpdateUser,
     UpdateUserStatus,
     UploadDocument,
 )
+from ..application.authorize import ensure_permission
 from ..domain.error import AdminError
 from .dependencies import (
     AuditRepoDep,
+    CacheDep,
+    ConfigDep,
     ConversationRepoDep,
+    DbSessionDep,
     DocumentRepoDep,
     FaqPublisherDep,
     FaqRepoDep,
@@ -67,9 +87,13 @@ from .dependencies import (
     PermissionsDep,
     PracticeRepoDep,
     QuestionRepoDep,
+    RbacRepoDep,
+    RuntimeStoreDep,
+    SettingsDep,
     StorageDep,
     TeachingKbDep,
     UowDep,
+    UsageRepoDep,
     UserRepoDep,
 )
 from .errors import translate
@@ -93,6 +117,7 @@ from .schemas import (
     AnswerDetailOut,
     AssignRolesRequest,
     AuditLogOut,
+    ConfigUpdateRequest,
     ConversationDetailOut,
     ConversationItemOut,
     CreateUserRequest,
@@ -101,21 +126,34 @@ from .schemas import (
     FaqCreateRequest,
     FaqItemOut,
     FaqKbStatusOut,
+    FaqPageOut,
     FaqRebuildOut,
     FaqUpdateRequest,
     FollowUpRequest,
     FollowUpResultOut,
+    HealthCheckOut,
     IndexingAcceptedOut,
     KbRebuildOut,
     KbRebuildRequest,
     KbStatusOut,
+    KbTasksOut,
     LeadDetailOut,
     LeadItemOut,
     PageOut,
+    PermissionCreateRequest,
+    PermissionItemOut,
+    PermissionNodeOut,
+    PermissionUpdateRequest,
     PracticeSessionItemOut,
     QuestionItemOut,
     ReplacePermissionsRequest,
+    ResetPasswordRequest,
+    RoleMatrixItemOut,
     RoleOut,
+    RoleUpsertRequest,
+    RuntimeConfigOut,
+    TokenUsageOut,
+    UpdateUserRequest,
     UpdateUserStatusRequest,
     UploadResultOut,
     UserItemOut,
@@ -130,6 +168,9 @@ async def list_leads(
     repo: LeadRepoDep,
     status: str | None = Query(default=None, description="new/contacted/converted/closed"),
     keyword: str | None = Query(default=None, description="姓名/电话/联系方式模糊匹配"),
+    source: str | None = Query(default=None, description="来源，如 sales"),
+    category_id: str | None = Query(default=None, description="意向方向（二级岗位 id）"),
+    vip_registered: bool | None = Query(default=None, description="是否已报 VIP"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> dict:
@@ -138,6 +179,9 @@ async def list_leads(
             granted=granted,
             status=status,
             keyword=keyword,
+            source=source,
+            category_id=category_id,
+            vip_registered=vip_registered,
             page=page,
             page_size=page_size,
         )
@@ -576,6 +620,8 @@ async def create_user(
             password=payload.password,
             display_name=payload.display_name,
             role_codes=payload.role_codes,
+            phone=payload.phone,
+            status=payload.status,
         )
         await uow.commit()
     except AdminError as exc:
@@ -717,10 +763,11 @@ async def get_faq_kb_status(
     return FaqKbStatusOut(**data).model_dump()
 
 
-@router.get("/faqs", response_model=PageOut[FaqItemOut], summary="FAQ 列表")
+@router.get("/faqs", response_model=FaqPageOut, summary="FAQ 列表")
 async def list_faqs(
     granted: PermissionsDep,
     repo: FaqRepoDep,
+    config: ConfigDep,
     category: str | None = Query(default=None),
     keyword: str | None = Query(default=None),
     status: str | None = Query(default=None, description="active / disabled"),
@@ -738,7 +785,10 @@ async def list_faqs(
         )
     except AdminError as exc:
         raise translate(exc) from exc
-    return page_payload(result, to_faq_item)
+    payload = page_payload(result, to_faq_item)
+    # FAQ 的「数据源」就是 faq.md 文件本身：文件不在时前端提示而不是报错
+    payload["source_available"] = Path(config.sales_faq_path).is_file()
+    return payload
 
 
 @router.get("/faqs/{faq_id}", response_model=FaqItemOut, summary="FAQ 详情")
@@ -819,3 +869,348 @@ async def delete_faq(
         await uow.rollback()
         raise translate(exc) from exc
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- 用户资料 / 重置口令（新后台）
+@router.put("/users/{user_id}", response_model=UserItemOut, summary="修改账号资料（用户名/昵称/手机号）")
+async def update_user(
+    user_id: str,
+    payload: UpdateUserRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: UserRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        user = await UpdateUser(repo, audit).execute(
+            granted=granted,
+            operator_id=operator_id,
+            user_id=user_id,
+            username=payload.username,
+            display_name=payload.display_name,
+            phone=payload.phone,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return to_user_item(user).model_dump()
+
+
+@router.post("/users/{user_id}/reset-password", summary="重置账号口令")
+async def reset_user_password(
+    user_id: str,
+    payload: ResetPasswordRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: UserRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        await ResetUserPassword(repo, audit).execute(
+            granted=granted,
+            operator_id=operator_id,
+            user_id=user_id,
+            password=payload.password,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return {"user_id": user_id, "reset": True}
+
+
+# ---------------------------------------------------------------- 角色矩阵与 CRUD
+@router.get("/roles/matrix", response_model=list[RoleMatrixItemOut], summary="角色矩阵（含绑定人数）")
+async def list_role_matrix(granted: PermissionsDep, repo: RbacRepoDep) -> list:
+    try:
+        rows = await ListRoleMatrix(repo).execute(granted=granted)
+    except AdminError as exc:
+        raise translate(exc) from exc
+    return [RoleMatrixItemOut(**row).model_dump() for row in rows]
+
+
+@router.post("/roles", status_code=201, summary="新建角色")
+async def create_role(
+    payload: RoleUpsertRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: RbacRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        role = await CreateRole(repo, audit).execute(
+            granted=granted,
+            role_code=payload.role_code,
+            role_name=payload.role_name,
+            operator_id=operator_id,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return role
+
+
+@router.put("/roles/{role_id}", summary="修改角色")
+async def update_role(
+    role_id: str,
+    payload: RoleUpsertRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: RbacRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        role = await UpdateRole(repo, audit).execute(
+            granted=granted,
+            role_id=role_id,
+            role_code=payload.role_code,
+            role_name=payload.role_name,
+            operator_id=operator_id,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return role
+
+
+@router.delete("/roles/{role_id}", status_code=204, summary="删除角色（仍有用户绑定时拒绝）")
+async def delete_role(
+    role_id: str,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: RbacRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> Response:
+    try:
+        await DeleteRole(repo, audit).execute(
+            granted=granted, role_id=role_id, operator_id=operator_id
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- 权限码字典
+@router.get("/permissions", response_model=list[PermissionItemOut], summary="权限码列表")
+async def list_permissions(granted: PermissionsDep, repo: RbacRepoDep) -> list:
+    try:
+        rows = await ListPermissions(repo).execute(granted=granted)
+    except AdminError as exc:
+        raise translate(exc) from exc
+    return [PermissionItemOut(**row).model_dump() for row in rows]
+
+
+@router.get("/permissions/tree", response_model=PermissionNodeOut, summary="权限码树（分组 → 权限）")
+async def permission_tree(granted: PermissionsDep, repo: RbacRepoDep) -> dict:
+    try:
+        return await PermissionTree(repo).execute(granted=granted)
+    except AdminError as exc:
+        raise translate(exc) from exc
+
+
+@router.post("/permissions", status_code=201, summary="新增权限码")
+async def create_permission(
+    payload: PermissionCreateRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: RbacRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        row = await CreatePermission(repo, audit).execute(
+            granted=granted,
+            code=payload.code,
+            label=payload.label,
+            group=payload.group,
+            operator_id=operator_id,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return row
+
+
+@router.put("/permissions/{code}", summary="修改权限码说明/分组")
+async def update_permission(
+    code: str,
+    payload: PermissionUpdateRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: RbacRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    try:
+        row = await UpdatePermission(repo, audit).execute(
+            granted=granted,
+            code=code,
+            label=payload.label,
+            group=payload.group,
+            operator_id=operator_id,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return row
+
+
+@router.delete("/permissions/{code}", status_code=204, summary="删除权限码（从所有角色摘除）")
+async def delete_permission(
+    code: str,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: RbacRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> Response:
+    try:
+        await DeletePermission(repo, audit).execute(
+            granted=granted, code=code, operator_id=operator_id
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- 配置中心
+@router.get("/config", response_model=RuntimeConfigOut, summary="运行配置（可改项 + 只读项）")
+async def get_runtime_config(
+    granted: PermissionsDep,
+    store: RuntimeStoreDep,
+    settings: SettingsDep,
+) -> dict:
+    view = GetRuntimeConfig(store, settings, _runtime_file())
+    try:
+        return await view.execute(granted=granted)
+    except AdminError as exc:
+        raise translate(exc) from exc
+
+
+@router.put("/config", response_model=RuntimeConfigOut, summary="修改运行参数（白名单校验）")
+async def update_runtime_config(
+    payload: ConfigUpdateRequest,
+    granted: PermissionsDep,
+    store: RuntimeStoreDep,
+    settings: SettingsDep,
+    operator_id: OperatorDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    view = GetRuntimeConfig(store, settings, _runtime_file())
+    try:
+        updated = await UpdateRuntimeConfig(view).execute(
+            granted=granted, values=payload.values
+        )
+        if operator_id:
+            await audit.append(
+                operator_id=operator_id,
+                action="config.update",
+                target_type="admin_config",
+                target_id="runtime",
+                before=None,
+                after=dict(payload.values),
+            )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return updated
+
+
+def _runtime_file() -> str:
+    from ..infrastructure.runtime_store import STORE  # 局部导入避免与控制层耦合
+
+    return str(STORE._path)  # noqa: SLF001 - 仅用于界面展示覆盖文件路径
+
+
+# ---------------------------------------------------------------- 运行监控
+@router.get("/monitor/health", response_model=HealthCheckOut, summary="健康检查（只看不断言）")
+async def monitor_health(
+    granted: PermissionsDep,
+    session: DbSessionDep,
+    cache: CacheDep,
+    kb: TeachingKbDep,
+    config: ConfigDep,
+) -> dict:
+    from sqlalchemy import text
+
+    from ..application.runtime import HealthCheck
+
+    async def db_probe() -> str:
+        await session.execute(text("SELECT 1"))
+        return "数据库连接正常"
+
+    async def cache_probe() -> str:
+        await cache.set("admin:health:probe", "1", 10)
+        value = await cache.get("admin:health:probe")
+        if value in (None, "1", 1):
+            return "缓存读写正常"
+        return "缓存读回值异常"
+
+    async def kb_probe() -> str:
+        status = await kb.status(None)
+        total = int(status.get("total_documents") or 0)
+        ready = int(status.get("ready_documents") or 0)
+        return f"知识库文档 {total} 篇，就绪 {ready} 篇"
+
+    async def faq_probe() -> str:
+        # FAQ 数据源路径在后台私有配置里（SALES_FAQ_PATH），不在公共 Settings。
+        path = Path(config.sales_faq_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"FAQ 文件不存在：{path}")
+        return f"FAQ 文件 {path.stat().st_size} 字节"
+
+    probes = {
+        "数据库": db_probe,
+        "缓存": cache_probe,
+        "助教知识库": kb_probe,
+        "销售 FAQ 数据源": faq_probe,
+    }
+    try:
+        return await HealthCheck(probes).execute(granted=granted)
+    except AdminError as exc:
+        raise translate(exc) from exc
+
+
+@router.get("/monitor/kb-tasks", response_model=KbTasksOut, summary="知识库构建任务")
+async def monitor_kb_tasks(granted: PermissionsDep, kb: TeachingKbDep) -> dict:
+    try:
+        return await KbTasks(kb).execute(granted=granted)
+    except AdminError as exc:
+        raise translate(exc) from exc
+
+
+@router.get(
+    "/monitor/token-usage", response_model=TokenUsageOut, summary="token 用量（近 N 天按天聚合）"
+)
+async def monitor_token_usage(
+    granted: PermissionsDep,
+    usage: UsageRepoDep,
+    days: int = Query(default=7, ge=1, le=90),
+) -> dict:
+    try:
+        return await TokenUsage(usage).execute(granted=granted, days=days)
+    except AdminError as exc:
+        raise translate(exc) from exc
+
+
+# ---------------------------------------------------------------- 审计动作清单
+@router.get("/audit-logs/actions", response_model=list[str], summary="审计动作枚举（筛选下拉）")
+async def list_audit_actions(granted: PermissionsDep, repo: AuditRepoDep) -> list:
+    ensure_permission(granted, "admin:audit:read")
+    return await repo.list_actions()

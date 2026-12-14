@@ -139,22 +139,19 @@ describe('整页渲染冒烟（公开页 / 个人主页 / 后台 / 登录）', (
     expect(wrapper.text()).toContain('页面不存在')
   })
 
-  it('管理员进入后台时渲染三栏布局与过滤后的菜单', async () => {
-    const wrapper = await mountAt('/admin/questions', ROLE.ADMIN)
+  it('管理员访问后台入口时给出独立门户说明与跳转链接', async () => {
+    const wrapper = await mountAt('/admin', ROLE.ADMIN)
 
-    expect(wrapper.text()).toContain('管理后台')
-    expect(wrapper.text()).toContain('题目管理')
-    expect(wrapper.text()).toContain('客户线索')
-    expect(wrapper.text()).toContain('返回学习端')
-    expect(wrapper.text()).not.toContain('用户管理')
-    expect(wrapper.text()).not.toContain('角色权限')
+    // 后台前端已迁成独立应用（独立端口），主站只保留入口页
+    expect(wrapper.text()).toContain('管理后台已独立部署')
+    expect(wrapper.text()).toContain('scripts/admin_portal.py')
+    expect(wrapper.find('a.portal__link').attributes('href')).toBeTruthy()
   })
 
-  it('教师后台菜单不展示客户线索', async () => {
-    const wrapper = await mountAt('/admin/questions', ROLE.TEACHER)
+  it('学员访问后台入口被拦到 403', async () => {
+    const wrapper = await mountAt('/admin', ROLE.STUDENT)
 
-    expect(wrapper.text()).toContain('题目管理')
-    expect(wrapper.text()).not.toContain('客户线索')
+    expect(wrapper.text()).toContain('权限不足')
   })
 
   it('视频学习使用三栏布局并给出移动端面板切换', async () => {
@@ -192,8 +189,8 @@ describe('整页渲染冒烟（公开页 / 个人主页 / 后台 / 登录）', (
     expect(wrapper.text()).toContain('课程资料')
   })
 
-  it('后台不显示智能客服悬浮窗', async () => {
-    const wrapper = await mountAt('/admin/questions', ROLE.ADMIN)
+  it('后台入口页不显示智能客服悬浮窗', async () => {
+    const wrapper = await mountAt('/admin', ROLE.ADMIN)
 
     expect(wrapper.find('.fab').exists()).toBe(false)
   })
@@ -273,61 +270,11 @@ describe('学情分析页', () => {
   })
 })
 
-describe('后台线索与会话页', () => {
-  it('线索列表展示脱敏手机号，不出现明文', async () => {
+describe('旧后台业务页', () => {
+  it('旧链接已随迁出失效，落到 404 而不是白屏', async () => {
     const wrapper = await mountAt('/admin/leads', ROLE.ADMIN)
     await settle(120)
 
-    expect(wrapper.text()).toContain('客户线索')
-    expect(wrapper.text()).toContain('138****5678')
-    expect(wrapper.text()).not.toMatch(/1[3-9]\d{9}/)
-  })
-
-  it('线索详情展示跟进历史与新增跟进表单', async () => {
-    const wrapper = await mountAt('/admin/leads/lead-001', ROLE.ADMIN)
-    await settle(120)
-
-    expect(wrapper.text()).toContain('张三')
-    expect(wrapper.text()).toContain('跟进记录')
-    expect(wrapper.text()).toContain('已电话沟通，意向较强')
-    expect(wrapper.find('textarea').exists()).toBe(true)
-    // 详情页面包屑回落到列表页，不显示「后台 / 后台」
-    expect(wrapper.text()).toContain('客户线索')
-  })
-
-  it('销售角色可看线索但没有跟进权限时不渲染提交按钮', async () => {
-    const wrapper = await mountAt('/admin/leads/lead-001', ROLE.SALES)
-    await settle(120)
-
-    // sales 角色同时具备 lead:read 与 lead:write，这里断言按钮存在即可
-    expect(wrapper.find('button[type="submit"]').exists()).toBe(true)
-  })
-
-  it('教师看不到客户线索菜单，直接访问被拦到 403', async () => {
-    const wrapper = await mountAt('/admin/leads', ROLE.TEACHER)
-    await settle(120)
-
-    expect(wrapper.text()).toContain('权限不足')
-  })
-
-  it('会话列表展示来源与消息数', async () => {
-    const wrapper = await mountAt('/admin/conversations', ROLE.ADMIN)
-    await settle(120)
-
-    expect(wrapper.text()).toContain('会话记录')
-    expect(wrapper.text()).toContain('想学后端开发')
-    expect(wrapper.text()).toContain('智能客服')
-  })
-
-  it('会话详情按序号展示问答，出处默认折叠', async () => {
-    const wrapper = await mountAt('/admin/conversations/conv-demo-0002', ROLE.ADMIN)
-    await settle(120)
-
-    expect(wrapper.text()).toContain('知识图谱解决了什么问题')
-    expect(wrapper.text()).toContain('#1')
-    expect(wrapper.text()).toContain('#2')
-    expect(wrapper.text()).toContain('查看出处（1）')
-    // 折叠状态下不展示 quote 原文
-    expect(wrapper.text()).not.toContain('三元组')
+    expect(wrapper.text()).toContain('页面不存在')
   })
 })

@@ -24,4 +24,7 @@ async def chat(body: ChatRequest, service: Annotated[SalesService, Depends(get_s
         lead_saved=reply.lead_saved,
         contact_masked=reply.contact_masked,
         form=reply.form,
+        recorded=reply.recorded,
+        message_id=reply.message_id,
+        vip_registered=reply.vip_registered,
     )

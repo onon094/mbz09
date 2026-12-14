@@ -296,6 +296,9 @@ class CreateUserRequest(BaseModel):
     username: str = Field(min_length=3, max_length=100)
     password: str = Field(min_length=8, max_length=128)
     display_name: str | None = Field(default=None, max_length=100)
+    #: 新后台「新建账号」表单会一并提交手机号与状态；缺字段会被静默丢弃，这里必须声明。
+    phone: str | None = Field(default=None, max_length=20)
+    status: Literal["active", "disabled"] = "active"
     role_codes: list[str] = Field(default_factory=list)
 
 
@@ -367,7 +370,135 @@ class AuditLogOut(BaseModel):
     before: dict | None = None
     after: dict | None = None
     created_at: datetime
+    #: 操作人昵称（联表 sys_user；账号已删时回落到 operator_id）
+    operator_name: str | None = None
 
     @field_serializer("created_at")
     def _ser_time(self, value: datetime) -> str:
         return iso_z(value) or ""
+
+
+# ---------------------------------------------------------------- 新管理后台补全（三期）
+class UpdateUserRequest(BaseModel):
+    """改资料：所有字段可选，只改传了的那些。"""
+
+    username: str | None = Field(default=None, min_length=3, max_length=100)
+    display_name: str | None = Field(default=None, max_length=100)
+    phone: str | None = Field(default=None, max_length=32)
+
+
+class ResetPasswordRequest(BaseModel):
+    password: str = Field(min_length=8, max_length=128)
+
+
+class RoleUpsertRequest(BaseModel):
+    role_code: str = Field(min_length=2, max_length=50)
+    role_name: str = Field(min_length=1, max_length=100)
+
+
+class RoleMatrixItemOut(BaseModel):
+    role_id: str
+    role_code: str
+    role_name: str
+    permissions: list[str] = Field(default_factory=list)
+    user_count: int = 0
+
+
+class PermissionItemOut(BaseModel):
+    code: str
+    label: str
+    group: str
+
+
+class PermissionNodeOut(BaseModel):
+    """权限树节点：module 是分组，resource 是权限码本身。"""
+
+    key: str
+    label: str
+    level: Literal["module", "resource"]
+    code: str | None = None
+    children: list[PermissionNodeOut] = Field(default_factory=list)
+
+
+class PermissionCreateRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=100)
+    label: str = Field(default="", max_length=100)
+    group: str = Field(default="自定义", max_length=50)
+
+
+class PermissionUpdateRequest(BaseModel):
+    label: str | None = Field(default=None, max_length=100)
+    group: str | None = Field(default=None, max_length=50)
+
+
+class ConfigEditableOut(BaseModel):
+    key: str
+    label: str
+    unit: str
+    description: str
+    value: int | None = None
+    editable: bool = True
+
+
+class ConfigReadonlyOut(BaseModel):
+    """只读配置项。
+
+    `key` 是页面「环境变量」列要显示的变量名，前端会调 `key.toUpperCase()`，
+    缺字段会直接抛 `Cannot read properties of undefined`，整页白屏（已踩过）。
+    """
+
+    key: str = ""
+    label: str
+    value: str
+    secret: bool = False
+
+
+class RuntimeConfigOut(BaseModel):
+    editable: list[ConfigEditableOut] = Field(default_factory=list)
+    readonly: list[ConfigReadonlyOut] = Field(default_factory=list)
+    override_file: str = ""
+
+
+class ConfigUpdateRequest(BaseModel):
+    values: dict[str, int] = Field(default_factory=dict)
+
+
+class HealthCheckItemOut(BaseModel):
+    name: str
+    ok: bool
+    detail: str = ""
+    latency_ms: int | None = None
+
+
+class HealthCheckOut(BaseModel):
+    all_ok: bool
+    checks: list[HealthCheckItemOut] = Field(default_factory=list)
+    checked_at: str
+
+
+class KbTasksOut(BaseModel):
+    source_available: bool = False
+    is_rebuilding: bool = False
+    total_documents: int = 0
+    ready_documents: int = 0
+    indexing_documents: int = 0
+    failed_documents: int = 0
+    tasks: list[dict] = Field(default_factory=list)
+
+
+class TokenUsageItemOut(BaseModel):
+    date: str
+    tokens: int
+    calls: int
+
+
+class TokenUsageOut(BaseModel):
+    available: bool = False
+    reason: str | None = None
+    data: list[TokenUsageItemOut] = Field(default_factory=list)
+
+
+class FaqPageOut(PageOut[FaqItemOut]):
+    """FAQ 列表额外带「FAQ 数据源是否可用」，前端据此提示而不是报错。"""
+
+    source_available: bool = True

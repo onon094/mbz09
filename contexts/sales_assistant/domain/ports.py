@@ -46,8 +46,10 @@ class Lead:
     wechat: str | None = None       # 微信（是微信就填这里）
     category_id: str | None = None  # 意向方向（二级岗位 id）
     name: str | None = None         # 姓氏（客户留资时填的姓氏）
-    remark: str | None = None       # 备注
+    remark: str | None = None       # 备注（本轮原话，便于老师回看）
     source: str = "sales"           # 来源，固定 sales
+    #: 是否已挂接 VIP 报到流程：True 成功 / False 失败 / None 尚未上报。
+    vip_registered: bool | None = None
 
 
 # ---------- 5 个端口 ----------
@@ -68,11 +70,12 @@ class CourseCatalogPort(Protocol):
 class FaqRetrieverPort(Protocol):
     """FAQ 检索：根据问题找最相关的 FAQ 条目。
 
-    当前实现是本地确定性检索 faq.md；以后可换成向量检索。
-    因为纯本地计算、不访问数据库 / 网络，所以是同步方法。
+    有两个实现：本地确定性检索（faq_retriever.LocalFaqRetriever）和向量检索
+    （vector_faq_retriever.VectorFaqRetriever），通过 AsyncLocalFaqRetriever 统一成
+    异步端口。向量检索需要发起 embedding 网络调用，所以本端口是异步的。
     """
 
-    def search(self, question: str, top_k: int = 3) -> list[FaqEntry]: ...
+    async def search(self, question: str, top_k: int = 3) -> list[FaqEntry]: ...
 
 
 class VipReportPort(Protocol):
@@ -86,11 +89,18 @@ class LeadRepositoryPort(Protocol):
 
     async def save(self, lead: Lead) -> str: ...
 
+    async def update_vip_status(self, lead_id: str, registered: bool) -> None: ...
+    # 上报 VIP 的结果回写到 crm_lead.vip_registered（True/False）
+
 
 class ConversationRepositoryPort(Protocol):
     """会话仓储：把每轮问答写进 conversation_message（source=sales）。"""
 
-    async def append_message(self, *, role: str, message: str, conversation_id: str) -> None: ...
+    async def append_message(self, *, role: str, message: str, conversation_id: str) -> str | None: ...
+    # 返回 message_id（落库成功时），供响应体回报「本轮已落库」
 
     async def list_user_messages(self, conversation_id: str) -> list[str]: ...
     # 读这个会话里用户说过的所有话（role=user），用于“状态失忆时恢复”用
+
+    async def list_recent_messages(self, conversation_id: str, limit: int = 6) -> list[dict]: ...
+    # 读最近若干轮对话（含 user/assistant），给意图识别与话术生成提供上下文

@@ -56,7 +56,7 @@ class LlmAttribution:
                 ),
             },
         ]
-        raw = await self._llm.ainvoke(messages, temperature=self._temperature)
+        raw = await self._llm.ainvoke(messages, temperature=self._temperature, source="analytics")
         return self._parse(raw, evidence.chapter_id)
 
     # ---------------------------------------------------------------- 解析

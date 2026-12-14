@@ -49,13 +49,33 @@ PHASE3_PERMISSIONS = (
     "admin:audit:read",
 )
 
-ALL_ADMIN_PERMISSIONS = ADMIN_PERMISSIONS + PHASE3_PERMISSIONS
+#: 新管理后台新增（学情 / 配置 / 监控 / 数据范围）。
+#: 缺这些码时，新后台的「学情分析 / 系统配置 / 系统监控」页会被路由守卫拦到 403。
+PHASE4_PERMISSIONS = (
+    "admin:lead:read:own",
+    "admin:student:read",
+    "admin:config:read",
+    "admin:config:write",
+    "admin:monitor:read",
+)
+
+ALL_ADMIN_PERMISSIONS = ADMIN_PERMISSIONS + PHASE3_PERMISSIONS + PHASE4_PERMISSIONS
 
 ROLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("admin", "管理员", ALL_ADMIN_PERMISSIONS),
     ("kb_admin", "知识库管理员", ("admin:document:read", "admin:document:index")),
-    ("teacher", "教师", ("admin:question:read", "admin:document:read", "admin:practice:read")),
+    (
+        "teacher",
+        "教师",
+        (
+            "admin:question:read",
+            "admin:document:read",
+            "admin:practice:read",
+            "admin:student:read",
+        ),
+    ),
     ("sales", "课程顾问", ("admin:lead:read", "admin:lead:follow")),
+    ("sales_lead", "销售主管", ("admin:lead:read", "admin:lead:read:own", "admin:lead:follow")),
     ("student", "学员", ()),
 )
 

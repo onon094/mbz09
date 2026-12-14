@@ -24,9 +24,12 @@ from ..infrastructure.indexing_adapter import UnavailableIndexingAdapter
 from ..infrastructure.lead_write_local import UnavailableLeadWriteAdapter
 from ..infrastructure.practice_repository import SqlPracticeReadRepository
 from ..infrastructure.question_repository import SqlQuestionReadRepository
+from ..infrastructure.rbac_repository import SqlRbacAdminRepository
 from ..infrastructure.repository import SqlLeadReadRepository, SqlPermissionRepository
+from ..infrastructure.runtime_store import STORE, RuntimeStore
 from ..infrastructure.teaching_kb_http import HttpTeachingKbAdapter
 from ..infrastructure.uow import SqlUnitOfWork
+from ..infrastructure.usage_repository import SqlTokenUsageRepository
 from ..infrastructure.user_repository import SqlUserAdminRepository
 
 
@@ -90,6 +93,37 @@ async def get_audit_repository(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> SqlAuditLogRepository:
     return SqlAuditLogRepository(session)
+
+
+async def get_rbac_repository(
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> SqlRbacAdminRepository:
+    return SqlRbacAdminRepository(session)
+
+
+async def get_usage_repository(
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> SqlTokenUsageRepository:
+    return SqlTokenUsageRepository(session)
+
+
+def get_runtime_store() -> RuntimeStore:
+    """运行期可改项的 JSON 存储（进程内单例）。"""
+    return STORE
+
+
+def get_settings(request: Request):
+    """公共 Settings（配置中心只读取展示，不写回）。"""
+    return request.app.state.settings
+
+
+def get_cache(request: Request):
+    """公共缓存（Redis，缺省为内存实现）。
+
+    必须是带注解的具名函数：写成 `Depends(lambda request: ...)` 时 FastAPI 拿不到
+    参数类型，会把 request 当成必填 query 参数，导致监控页 422。
+    """
+    return request.app.state.cache
 
 
 def get_faq_publisher(config: ConfigDep) -> MarkdownFaqPublisher:
@@ -176,3 +210,9 @@ UserRepoDep = Annotated[SqlUserAdminRepository, Depends(get_user_repository)]
 FaqRepoDep = Annotated[SqlFaqRepository, Depends(get_faq_repository)]
 FaqPublisherDep = Annotated[MarkdownFaqPublisher, Depends(get_faq_publisher)]
 AuditRepoDep = Annotated[SqlAuditLogRepository, Depends(get_audit_repository)]
+RbacRepoDep = Annotated[SqlRbacAdminRepository, Depends(get_rbac_repository)]
+UsageRepoDep = Annotated[SqlTokenUsageRepository, Depends(get_usage_repository)]
+RuntimeStoreDep = Annotated[RuntimeStore, Depends(get_runtime_store)]
+SettingsDep = Annotated[object, Depends(get_settings)]
+DbSessionDep = Annotated[AsyncSession, Depends(get_db)]
+CacheDep = Annotated[object, Depends(get_cache)]

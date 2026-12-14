@@ -19,7 +19,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.infrastructure.db.models import OperationLog
+from shared.infrastructure.db.models import OperationLog, SysUser
 
 from ..domain.models import AuditLogItem
 
@@ -80,24 +80,33 @@ class SqlAuditLogRepository:
         ).scalar_one()
         rows = (
             await self._session.execute(
-                select(OperationLog)
+                select(OperationLog, SysUser.display_name)
+                .outerjoin(SysUser, SysUser.user_id == OperationLog.operator_id)
                 .where(*conditions)
                 .order_by(OperationLog.created_at.desc())
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
-        ).scalars().all()
+        ).all()
         items = [
             AuditLogItem(
-                audit_id=row.audit_id,
-                operator_id=row.operator_id,
-                action=row.action,
-                target_type=row.target_type,
-                target_id=row.target_id,
-                before=row.before,
-                after=row.after,
-                created_at=row.created_at,
+                audit_id=row[0].audit_id,
+                operator_id=row[0].operator_id,
+                action=row[0].action,
+                target_type=row[0].target_type,
+                target_id=row[0].target_id,
+                before=row[0].before,
+                after=row[0].after,
+                created_at=row[0].created_at,
+                operator_name=row[1],
             )
             for row in rows
         ]
         return items, int(total or 0)
+
+    async def list_actions(self) -> list[str]:
+        """出现过的动作清单（给审计页的筛选下拉用，按名字排序）。"""
+        rows = await self._session.scalars(
+            select(OperationLog.action).distinct().order_by(OperationLog.action)
+        )
+        return [item for item in rows.all() if item]

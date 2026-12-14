@@ -39,6 +39,9 @@ class LeadReadRepository(Protocol):
         keyword: str | None,
         page: int,
         page_size: int,
+        source: str | None = None,
+        category_id: str | None = None,
+        vip_registered: bool | None = None,
     ) -> tuple[Sequence[LeadSummary], int]: ...
 
     async def get_lead(self, lead_id: str) -> LeadRecord | None:
@@ -232,8 +235,25 @@ class UserAdminPort(Protocol):
         display_name: str | None,
         password_hash: str | None,
         role_codes: Sequence[str],
+        phone: str | None = None,
+        status: str = "active",
     ) -> str:
         """创建用户，返回 user_id。"""
+        ...
+
+    async def update_profile(
+        self,
+        user_id: str,
+        *,
+        username: str | None = None,
+        display_name: str | None = None,
+        phone: str | None = None,
+    ) -> None:
+        """改用户名 / 昵称 / 手机号（不涉及口令）。"""
+        ...
+
+    async def set_password(self, user_id: str, password_hash: str) -> None:
+        """重置口令（只写 hash）。"""
         ...
 
     async def delete_user(self, user_id: str) -> None: ...
@@ -316,3 +336,9 @@ class AuditLogPort(Protocol):
         before: dict | None = None,
         after: dict | None = None,
     ) -> None: ...
+
+
+class TokenUsagePort(Protocol):
+    """token 用量只读聚合（数据源：shared llm_token_usage 明细表）。"""
+
+    async def daily_totals(self, *, days: int, today=None) -> list[dict[str, object]]: ...

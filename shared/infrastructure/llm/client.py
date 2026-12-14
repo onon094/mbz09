@@ -4,12 +4,14 @@ import asyncio
 import contextlib
 import logging
 import math
+import os
 from threading import Lock
 
 from openai import APIError, APITimeoutError, AsyncOpenAI, OpenAI
 
 from shared.common.exception.errors import LLMError, LLMOutputError, LLMTimeoutError
 from shared.infrastructure.config.settings import Settings, get_settings
+from shared.infrastructure.llm.usage import record_response_usage
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +24,14 @@ class LLMClient:
         self._client, self._sync_client = client, sync_client
         self._owned_async, self._owned_sync = client is None, sync_client is None
         self._lock = Lock()
+        # 流式接口默认索取 usage（OpenAI 兼容接口需 include_usage）；上游不支持时
+        # 首次 400 会关闭本实例的探测，之后不再多发一次失败请求。
+        self._stream_usage = os.getenv("LLM_STREAM_USAGE", "1").strip().lower() not in {
+            "0",
+            "false",
+            "off",
+            "no",
+        }
 
     def _check_config(self):
         s = self.settings
@@ -97,7 +107,7 @@ class LLMClient:
             logger.warning("llm_invalid_output", extra={"success": False})
             raise LLMOutputError() from exc
 
-    def invoke(self, messages, temperature=None) -> str:
+    def invoke(self, messages, temperature=None, *, source: str | None = None) -> str:
         """同步入口，返回文本；SDK 负责超时与有限重试，不叠加手写重试。"""
         payload = self._payload(messages, temperature)
         try:
@@ -106,9 +116,11 @@ class LLMClient:
             raise LLMTimeoutError() from exc
         except APIError as exc:
             raise LLMError() from exc
+        # 上游已经计费，先记账再解析；解析失败也不影响用量统计。
+        record_response_usage(response, model=payload["model"], source=source or "unspecified")
         return self._text(response)
 
-    async def ainvoke(self, messages, temperature=None) -> str:
+    async def ainvoke(self, messages, temperature=None, *, source: str | None = None) -> str:
         """异步入口，使用 AsyncOpenAI；不执行同步网络请求。"""
         payload = self._payload(messages, temperature)
         try:
@@ -117,15 +129,38 @@ class LLMClient:
             raise LLMTimeoutError() from exc
         except APIError as exc:
             raise LLMError() from exc
+        record_response_usage(response, model=payload["model"], source=source or "unspecified")
         return self._text(response)
 
-    async def astream(self, messages, temperature=None):
-        """基础文本增量；开始消费后不重试，提前结束时需关闭迭代器。"""
+    async def _open_stream(self, payload):
+        """建立流；上游不认 stream_options 时降级重发一次并记住结论。"""
+        if not self._stream_usage:
+            return await self._get_async().chat.completions.create(**payload, stream=True)
+        try:
+            return await self._get_async().chat.completions.create(
+                **payload, stream=True, stream_options={"include_usage": True}
+            )
+        except APIError as exc:
+            if getattr(exc, "status_code", None) != 400 or "stream_options" not in str(exc):
+                raise
+            logger.info("llm_stream_options_unsupported")
+            self._stream_usage = False
+            return await self._get_async().chat.completions.create(**payload, stream=True)
+
+    async def astream(self, messages, temperature=None, *, source: str | None = None):
+        """基础文本增量；开始消费后不重试，提前结束时需关闭迭代器。
+
+        流式调用的 usage 只在最后一帧返回（需 include_usage），拿到就记一笔；
+        上游不回 usage 时这条流不产生统计行——不估算。
+        """
         payload = self._payload(messages, temperature)
         stream = None
+        usage_frame = None
         try:
-            stream = await self._get_async().chat.completions.create(**payload, stream=True)
+            stream = await self._open_stream(payload)
             async for chunk in stream:
+                if getattr(chunk, "usage", None) is not None:
+                    usage_frame = chunk
                 if chunk.choices and chunk.choices[0].delta.content:
                     yield chunk.choices[0].delta.content
         except APITimeoutError as exc:
@@ -133,6 +168,10 @@ class LLMClient:
         except APIError as exc:
             raise LLMError() from exc
         finally:
+            if usage_frame is not None:
+                record_response_usage(
+                    usage_frame, model=payload["model"], source=source or "unspecified"
+                )
             if stream is not None:
                 await stream.close()
 
@@ -169,12 +208,12 @@ def get_llm_client() -> LLMClient:
     return _client
 
 
-def invoke_llm(messages, temperature=None) -> str:
-    return get_llm_client().invoke(messages, temperature)
+def invoke_llm(messages, temperature=None, *, source: str | None = None) -> str:
+    return get_llm_client().invoke(messages, temperature, source=source)
 
 
-async def ainvoke_llm(messages, temperature=None) -> str:
-    return await get_llm_client().ainvoke(messages, temperature)
+async def ainvoke_llm(messages, temperature=None, *, source: str | None = None) -> str:
+    return await get_llm_client().ainvoke(messages, temperature, source=source)
 
 
 async def close_llm_client():
@@ -184,8 +223,8 @@ async def close_llm_client():
     _client = None
 
 
-async def astream_llm(messages, temperature=None):
-    iterator = get_llm_client().astream(messages, temperature)
+async def astream_llm(messages, temperature=None, *, source: str | None = None):
+    iterator = get_llm_client().astream(messages, temperature, source=source)
     try:
         async for chunk in iterator:
             yield chunk

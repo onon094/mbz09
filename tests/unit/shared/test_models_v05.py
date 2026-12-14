@@ -24,7 +24,9 @@ def dictionary():
 
 
 #: v0.6 数据字典之后新增的表（由独立测试约束，不参与 98 列基线对照）
-POST_V06_TABLES = {"sales_faq"}
+#: - sales_faq：后台 FAQ 管理（v0.7）
+#: - llm_token_usage：LLM 用量明细，后台「token 用量」的数据源（v0.6 补充，迁移 0004）
+POST_V06_TABLES = {"sales_faq", "llm_token_usage"}
 
 
 def test_all_98_columns_match_dictionary():
@@ -119,11 +121,34 @@ def test_required_indexes_exactly_match_v06():
             ("visitor_id", "source", "create_time"),
         },
         "sales_faq": {("category", "status")},
+        "llm_token_usage": {("created_at",), ("source", "created_at")},
     }
     for name, table in Base.metadata.tables.items():
         assert {tuple(c.name for c in index.columns) for index in table.indexes} == expected.get(
             name, set()
         )
+
+
+def test_llm_token_usage_table_shape():
+    """用量表只存计数与归属，不存 prompt / 补全正文。"""
+    table = Base.metadata.tables["llm_token_usage"]
+    assert set(table.columns.keys()) == {
+        "usage_id",
+        "model",
+        "source",
+        "kind",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "created_at",
+    }
+    assert list(table.primary_key.columns.keys()) == ["usage_id"]
+    for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        assert isinstance(table.c[name].type, Integer)
+        assert table.c[name].nullable is False
+    assert isinstance(table.c["created_at"].type, UTCDateTime)
+    # 统计表不挂外键：模型调用可能发生在没有用户会话的后台任务里
+    assert not any(column.foreign_keys for column in table.columns)
 
 
 def test_sales_faq_table_shape():

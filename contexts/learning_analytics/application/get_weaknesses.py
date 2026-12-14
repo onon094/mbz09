@@ -29,6 +29,23 @@ from ..domain.service.weakness_detector import (
 logger = logging.getLogger(__name__)
 
 
+def _wrong_stems_by_chapter(answers) -> dict[str, list[str]]:
+    """按章节收集错题题干（最多 5 条/章节），供归因证据使用。
+
+    只取「已判分且判为错误」且有题干的作答；答对的不进证据。
+    """
+    grouped: dict[str, list[str]] = {}
+    for answer in answers:
+        if answer.is_correct is not False:
+            continue
+        if not answer.chapter_id or not answer.stem:
+            continue
+        bucket = grouped.setdefault(answer.chapter_id, [])
+        if len(bucket) < 5 and answer.stem not in bucket:
+            bucket.append(answer.stem)
+    return grouped
+
+
 class GetWeaknesses:
     """识别薄弱章节并给出归因与行动建议。"""
 
@@ -59,15 +76,18 @@ class GetWeaknesses:
 
         by_type = type_stats(answers)
         by_session = session_stats(answers)
+        wrong_stems = _wrong_stems_by_chapter(answers)
         items = [
-            await self._build_item(chapter, by_type, by_session) for chapter in weak
+            await self._build_item(chapter, by_type, by_session, wrong_stems)
+            for chapter in weak
         ]
         return WeaknessReport(student_id=student_id, items=tuple(items))
 
     async def _build_item(
-        self, chapter: ChapterAccuracy, by_type, by_session
+        self, chapter: ChapterAccuracy, by_type, by_session, wrong_stems=None
     ) -> Weakness:
-        evidence = build_evidence(chapter, by_type, by_session)
+        stems = (wrong_stems or {}).get(chapter.chapter_id, ())
+        evidence = build_evidence(chapter, by_type, by_session, wrong_stems=stems)
         result, source = await self._attribute(evidence)
         return Weakness(
             chapter_id=chapter.chapter_id,
@@ -76,6 +96,7 @@ class GetWeaknesses:
             reason=result.reason,
             actions=result.actions,
             source=source,  # type: ignore[arg-type]
+            wrong_questions=evidence.wrong_stems,
         )
 
     async def _attribute(self, evidence) -> tuple[AttributionResult, str]:

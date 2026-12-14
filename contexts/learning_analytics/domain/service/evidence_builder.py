@@ -30,10 +30,12 @@ def build_evidence(
     chapter: ChapterAccuracy,
     type_stats: list[ChapterTypeStat],
     session_stats: list[ChapterSessionStat],
+    wrong_stems: tuple[str, ...] | list[str] = (),
 ) -> ChapterEvidence:
     """为单个章节组装证据。
 
     只统计该章节自己的数据；没有数据的题型/会话类型不会出现在证据里。
+    wrong_stems 是该章节的错题题干（D06），最多保留 5 条。
     """
     by_type: dict[str, Accuracy] = {}
     for stat in type_stats:
@@ -53,6 +55,7 @@ def build_evidence(
         accuracy=chapter.accuracy,
         by_question_type=by_type,
         by_session_type=by_session,
+        wrong_stems=tuple(stem for stem in wrong_stems if stem)[:5],
     )
 
 
@@ -74,6 +77,12 @@ def describe_evidence(evidence: ChapterEvidence) -> str:
             for k, v in sorted(evidence.by_session_type.items())
         ]
         lines.append("分来源：" + "，".join(parts))
+    if evidence.wrong_stems:
+        lines.append("错题（最近，最多 5 条）：")
+        lines.extend(
+            f"{index}. {stem}"
+            for index, stem in enumerate(evidence.wrong_stems, start=1)
+        )
     return "\n".join(lines)
 
 

@@ -156,7 +156,7 @@ def _fake_question(question_type, index=0):
 
 
 async def test_adapter_discards_failed_batch_and_records_shortfall(monkeypatch):
-    async def fake_llm(messages, temperature=None):
+    async def fake_llm(messages, temperature=None, *, source=None):
         system = messages[0]["content"]
         if "【题型】indefinite" in system:
             return json.dumps({"questions": [_fake_question("indefinite")]}, ensure_ascii=False)
@@ -175,7 +175,7 @@ async def test_adapter_discards_failed_batch_and_records_shortfall(monkeypatch):
 
 
 async def test_adapter_all_batches_failed_raises_upstream(monkeypatch):
-    async def fake_llm(messages, temperature=None):
+    async def fake_llm(messages, temperature=None, *, source=None):
         raise RuntimeError("model down")
 
     monkeypatch.setattr(adapter_module, "ainvoke_llm", fake_llm)
@@ -189,7 +189,7 @@ async def test_adapter_all_batches_failed_raises_upstream(monkeypatch):
 
 
 async def test_adapter_caps_overgenerated_batch(monkeypatch):
-    async def fake_llm(messages, temperature=None):
+    async def fake_llm(messages, temperature=None, *, source=None):
         system = messages[0]["content"]
         if "【题型】indefinite" in system:
             return json.dumps(
@@ -219,7 +219,7 @@ async def test_adapter_caps_overgenerated_batch(monkeypatch):
 async def test_adapter_tops_up_short_batch(monkeypatch):
     indefinite_calls = 0
 
-    async def fake_llm(messages, temperature=None):
+    async def fake_llm(messages, temperature=None, *, source=None):
         nonlocal indefinite_calls
         system = messages[0]["content"]
         if "【题型】indefinite" in system:
@@ -249,7 +249,7 @@ async def test_adapter_tops_up_short_batch(monkeypatch):
 async def test_adapter_prunes_batch_warning_after_top_up(monkeypatch):
     scenario_calls = 0
 
-    async def fake_llm(messages, temperature=None):
+    async def fake_llm(messages, temperature=None, *, source=None):
         nonlocal scenario_calls
         scenario_calls += 1
         # 初始批次和它的一次重试都失败，补题时才恢复。
@@ -294,7 +294,7 @@ async def test_adapter_builds_code_question_without_model(monkeypatch):
     )
     calls = []
 
-    async def fake_llm(messages, temperature=None):
+    async def fake_llm(messages, temperature=None, *, source=None):
         system = messages[0]["content"]
         calls.append(system)
         for question_type in ("indefinite", "essay", "scenario"):

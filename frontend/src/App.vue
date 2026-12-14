@@ -3,16 +3,15 @@ import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 
 import MockRoleBar from '@/components/dev/MockRoleBar.vue'
-import AdminLayout from '@/layouts/AdminLayout.vue'
 import LearningLayout from '@/layouts/LearningLayout.vue'
 import StudentLayout from '@/layouts/StudentLayout.vue'
 import { LAYOUT, resolveLayout } from '@/router/layout'
 import { useAuthStore } from '@/stores'
 
+// 后台布局已随后台前端整体迁出（现在是独立应用），主站只剩学员/学习两种布局。
 const LAYOUT_COMPONENTS = {
   [LAYOUT.STUDENT]: StudentLayout,
   [LAYOUT.LEARNING]: LearningLayout,
-  [LAYOUT.ADMIN]: AdminLayout,
 }
 
 const route = useRoute()

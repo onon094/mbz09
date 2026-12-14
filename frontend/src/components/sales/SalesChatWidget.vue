@@ -175,14 +175,32 @@ function onEsc(event) {
 }
 
 // 关窗即结束本次会话：下次打开是新的 conversation_id（需求 FR-006）。
+// 同时**清空上一次的聊天记录**——否则重新开窗还会看到上一个会话（甚至上一个账号）
+// 的对话，实测表现为「未登录打开客服，里面显示学员的记录」。
 watch(open, (value) => {
   if (value) {
     conversationId = newConversationId()
+    seq = 1
+    messages.value = [{ id: 1, role: 'assistant', text: welcome.value }]
+    draft.value = ''
+    errorText.value = ''
+    formError.value = ''
+    for (const key of Object.keys(formValues)) delete formValues[key]
     scrollToBottom()
   } else {
     conversationId = ''
   }
 })
+
+// 登录态变化时（例如刚登录），欢迎语里的人称要跟着变，不沿用旧昵称。
+watch(
+  () => auth.displayName || auth.isAuthenticated,
+  () => {
+    if (messages.value.length === 1 && messages.value[0].role === 'assistant') {
+      messages.value = [{ id: 1, role: 'assistant', text: welcome.value }]
+    }
+  },
+)
 
 onMounted(() => document.addEventListener('keydown', onEsc))
 onBeforeUnmount(() => document.removeEventListener('keydown', onEsc))

@@ -20,11 +20,14 @@ class ChapterEvidence:
     by_question_type: Mapping[str, Accuracy]
     #: 会话类型 → 正确率，如 {"practice": …, "chapter_exam": …}
     by_session_type: Mapping[str, Accuracy]
+    #: 该章节最近的错题题干（最多 5 条），给归因提供「题干级」证据（D06）。
+    #: 空元组表示没有可用的题干——不编造。
+    wrong_stems: tuple[str, ...] = ()
 
     @property
     def display_title(self) -> str:
-        """章节标题缺省时的展示文案（chapterTitle 可为空）。"""
-        return self.chapter_title or f"章节 {self.chapter_id}"
+        """章节标题缺省时的展示文案：**不暴露雪花编号**（编号对老师无意义）。"""
+        return self.chapter_title or "未命名章节"
 
 
 @dataclass(frozen=True)

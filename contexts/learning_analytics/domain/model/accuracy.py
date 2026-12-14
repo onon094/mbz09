@@ -14,7 +14,9 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from ..error import InvalidMetricError
 
-_PRECISION = Decimal("0.0001")
+#: 对外口径统一 2 位小数（D07/D09）：0.1176 → 0.12。
+#: 内部加权仍用 Decimal 全精度计算，只在构造值对象时量化。
+_PRECISION = Decimal("0.01")
 
 
 @dataclass(frozen=True)

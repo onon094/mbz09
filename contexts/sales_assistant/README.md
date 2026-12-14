@@ -18,7 +18,10 @@
 | 会话记录 | 每轮落 user + assistant 两条，source=sales（FR-006） |
 
 ## 意图（Intent）
-`direction_guide` / `course_intro` / `enrollment_faq` / `study_faq` / `lead_capture`
+`direction_guide` / `course_intro` / `enrollment_faq` / `study_faq` / `lead_capture` / `fallback`
+
+> 意图由 LLM 识别。**只答课程咨询类问题**：闲聊、无关话题（如「帮我写辞职信」）一律判 `fallback`，
+> 引导回咨询并保留留资入口，不编造、不越界。
 
 ## 分层结构
 ```
@@ -34,7 +37,7 @@ contexts/sales_assistant/
 | 端口 | 作用 |
 | --- | --- |
 | CourseCatalogPort | 取一级 / 二级分类、课程列表（真实接口 / mock / 兜底树） |
-| FaqRetrieverPort | FAQ 检索（当前本地确定性检索 faq.md，可替换为向量检索） |
+| FaqRetrieverPort | FAQ 检索（**异步端口**；默认向量检索，缺配置/失败自动降级回本地字符串检索） |
 | VipReportPort | 留资后上报 VIP 报到流程（当前 Fake 打日志） |
 | LeadRepositoryPort | 写入线索 crm_lead |
 | ConversationRepositoryPort | 会话记录 conversation_message（source=sales） |
@@ -98,6 +101,9 @@ flowchart TD
     A --> P[ports 端口协议]
     P --> C[课程适配器 CourseCatalog]
     P --> F[FAQ 检索 FaqRetriever]
+    F --> VF[向量检索 VectorFaqRetriever<br/>embedding 余弦相似度]
+    F --> LF[本地字符串检索 LocalFaqRetriever<br/>降级兜底]
+    VF -.缺配置/失败降级.-> LF
     P --> V[VIP 上报 VipReport]
     P --> L[线索仓储 LeadRepository]
     P --> M[会话仓储 ConversationRepository]
@@ -108,6 +114,17 @@ flowchart TD
 ## 数据资源（data/）
 - `faq.md`：FAQ 内容源（来自 faq（student）.md，30+ 条）。
 - `mock_courses.json`：课程分类 / 课程的本地假数据（开发 / 测试用）。
+
+## FAQ 检索（向量 + 降级）
+- **默认向量检索**：`VectorFaqRetriever`（`infrastructure/vector_faq_retriever.py`）把 faq.md 每条「问题」用
+  embedding 向量化，query 按**余弦相似度**召回（阈值 `COSINE_THRESHOLD = 0.5`）。
+- **索引懒建 + 热加载**：首次检索时异步建索引（单批 ≤10 条，兼容 text-embedding-v4 上限），之后读内存；
+  faq.md 的 mtime 变化时自动重建。
+- **失败可用（降级）**：embedding 配置不全、索引构建失败或 query 向量失败时，自动回退 `LocalFaqRetriever`
+  字符串检索，FAQ 问答永不中断。
+- **开关**：`interface/dependencies.py` 的 `USE_VECTOR_FAQ`（默认 `True`）控制；关闭则直接用字符串检索。
+- **用量上报**：embedding 调用经 `record_response_usage(kind="embedding", source="sales")` 落库，
+  后台 token 统计可与对话 LLM 分开看。
 
 ## 测试
 - 单元测试：`tests/unit/sales`

@@ -65,6 +65,9 @@ class ListLeads:
         granted: frozenset[str],
         status: str | None = None,
         keyword: str | None = None,
+        source: str | None = None,
+        category_id: str | None = None,
+        vip_registered: bool | None = None,
         page: int = 1,
         page_size: int | None = None,
     ) -> PageResult:
@@ -75,6 +78,9 @@ class ListLeads:
             keyword=keyword,
             page=page,
             page_size=size,
+            source=(source or "").strip() or None,
+            category_id=(category_id or "").strip() or None,
+            vip_registered=vip_registered,
         )
         return PageResult(items=tuple(items), page=page, page_size=size, total=total)
 

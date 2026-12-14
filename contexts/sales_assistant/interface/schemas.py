@@ -21,3 +21,8 @@ class ChatResponse(BaseModel):
     lead_saved: bool = False                           # 是否已落库线索
     contact_masked: str | None = None                  # 脱敏后的联系方式
     form: dict | None = None                           # 引导留资时返回的表单
+    # FR-006：本轮问答是否已写入会话记录；message_id 可用于对账
+    recorded: bool = False
+    message_id: str | None = None
+    # FR-005：线索是否已挂接 VIP 报到流程（None = 本轮没有产生线索）
+    vip_registered: bool | None = None

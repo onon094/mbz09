@@ -13,7 +13,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from ..model.accuracy import Accuracy
-from ..model.profile import StudentProfile
+from ..model.profile import ChapterMastery, StudentProfile
 
 
 def assemble_profile(
@@ -23,6 +23,7 @@ def assemble_profile(
     judged_correct: int,
     subjective_avg: Decimal | None,
     last_answer_at: datetime | None,
+    chapters: tuple[ChapterMastery, ...] = (),
 ) -> StudentProfile:
     """把仓储查到的原始计数装配成画像。
 
@@ -33,4 +34,5 @@ def assemble_profile(
         accuracy=Accuracy.of(judged_correct, judged_total),
         subjective_avg=subjective_avg,
         last_active_at=last_answer_at,
+        chapters=chapters,
     )

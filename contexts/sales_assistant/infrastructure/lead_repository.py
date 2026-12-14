@@ -35,6 +35,7 @@ class CrmLeadRepository:
                         remark=lead.remark,
                         source=lead.source,
                         status="new",
+                        vip_registered=lead.vip_registered,
                     )
                     session.add(orm)
                     await session.flush()  # flush 后 lead_id 由数据库默认值生成
@@ -43,3 +44,17 @@ class CrmLeadRepository:
                 last_error = exc
                 logger.warning("lead_save_failed attempt=%s", attempt + 1)
         raise last_error  # 重试后仍失败，抛出去让上层处理
+
+    async def update_vip_status(self, lead_id: str, registered: bool) -> None:
+        """把 VIP 上报结果写回 crm_lead.vip_registered。
+
+        上报是「尽力而为」：失败不抛异常、不覆盖线索本身，只把标记置 False，
+        让负责老师能从后台看到「这条线索还没进 VIP 流程」。
+        """
+        try:
+            async with self.session_factory() as session, transaction(session):
+                orm = await session.get(CrmLead, lead_id)
+                if orm is not None:
+                    orm.vip_registered = registered
+        except Exception:
+            logger.warning("lead_vip_status_update_failed")

@@ -33,10 +33,19 @@ class SqlLeadReadRepository:
         keyword: str | None,
         page: int,
         page_size: int,
+        source: str | None = None,
+        category_id: str | None = None,
+        vip_registered: bool | None = None,
     ) -> tuple[list[LeadSummary], int]:
         conditions = []
         if status:
             conditions.append(CrmLead.status == status)
+        if source:
+            conditions.append(CrmLead.source == source)
+        if category_id:
+            conditions.append(CrmLead.category_id == category_id)
+        if vip_registered is not None:
+            conditions.append(CrmLead.vip_registered.is_(vip_registered))
         if keyword:
             like = f"%{keyword}%"
             conditions.append(

@@ -20,7 +20,7 @@ class FakeLLM:
         # 跨批次递增，保证同一试卷不同批次的题干不重复。
         self._question_serial = 0
 
-    async def __call__(self, messages, temperature=None) -> str:
+    async def __call__(self, messages, temperature=None, *, source=None) -> str:
         system = messages[0]["content"]
         user = messages[-1]["content"]
         if "【批改】" in system:

@@ -26,7 +26,8 @@ async def test_sqlite_transaction_and_foreign_keys(tmp_path):
                     raise RuntimeError("rollback")
         async with factory() as other:
             assert await other.scalar(text("SELECT count(*) FROM shared_test")) == 1
-        assert len(Base.metadata.tables) == 12
+        # v0.6 的 11 张核心表 + sales_faq（v0.7）+ llm_token_usage（v0.6 补充，迁移 0004）
+        assert len(Base.metadata.tables) == 13
     finally:
         await engine.dispose()
 

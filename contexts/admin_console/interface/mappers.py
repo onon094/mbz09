@@ -227,4 +227,5 @@ def to_audit_log(model: AuditLogItem) -> AuditLogOut:
         before=model.before,
         after=model.after,
         created_at=model.created_at,
+        operator_name=model.operator_name,
     )

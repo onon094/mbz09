@@ -14,7 +14,7 @@ class FakeLLM:
         self._classify = classify  # classify(message) -> 意图字符串
         self.reply = reply
 
-    async def __call__(self, messages, temperature=None):
+    async def __call__(self, messages, temperature=None, *, source=None):
         system = messages[0]["content"] if messages else ""
         if "意图识别" in system:
             user_message = messages[-1]["content"]
@@ -25,7 +25,7 @@ class FakeLLM:
 class RaisingLLM:
     """总是失败的假 LLM：用来测“LLM 挂了走降级”。"""
 
-    async def __call__(self, messages, temperature=None):
+    async def __call__(self, messages, temperature=None, *, source=None):
         raise RuntimeError("llm down")
 
 
@@ -48,12 +48,12 @@ class FakeCourseCatalog:
 
 
 class FakeFaqRetriever:
-    """假 FAQ 检索：返回预设的条目。"""
+    """假 FAQ 检索：返回预设的条目（端口已改为异步）。"""
 
     def __init__(self, entries=None):
         self.entries = entries or []
 
-    def search(self, question, top_k=3):
+    async def search(self, question, top_k=3):
         return list(self.entries[:top_k])
 
 
@@ -216,10 +216,11 @@ async def test_lead_capture_invalid(fakes):
 
 
 async def test_unknown_intent_falls_back(fakes):
-    """LLM 识别不出意图 -> 走兜底话术。"""
+    """LLM 识别不出意图 -> 走兜底话术，引导回咨询 + 留资。"""
     service = build_service(fakes, classify=lambda m: "乱写的意图")
     reply = await service.chat("随便说点什么", "conv-1")
-    assert "联系老师" in reply.reply
+    assert "招生老师" in reply.reply
+    assert "联系方式" in reply.reply
 
 
 async def test_conversation_records_two_messages(fakes):
@@ -441,7 +442,7 @@ async def test_recover_state_skips_questions(fakes):
 class BlankReplyLLM:
     """意图识别正常，但生成回复时返回空白（只有空格）。"""
 
-    async def __call__(self, messages, temperature=None):
+    async def __call__(self, messages, temperature=None, *, source=None):
         system = messages[0]["content"] if messages else ""
         if "意图识别" in system:
             return "course_intro"
@@ -467,7 +468,7 @@ class CapturingLLM:
         self._classify = classify
         self.last_user_content = None
 
-    async def __call__(self, messages, temperature=None):
+    async def __call__(self, messages, temperature=None, *, source=None):
         system = messages[0]["content"] if messages else ""
         if "意图识别" in system:
             return self._classify(messages[-1]["content"])

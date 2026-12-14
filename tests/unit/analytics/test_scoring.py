@@ -35,7 +35,7 @@ def test_weighted_accuracy_combines_practice_and_exam() -> None:
         ChapterSessionStat("c1", "递归", PRACTICE_SESSION, 100, 60),
         ChapterSessionStat("c1", "递归", EXAM_SESSION, 5, 2),
     ]
-    assert weighted_accuracy(stats, CONFIG).value == Decimal("0.5818")
+    assert weighted_accuracy(stats, CONFIG).value == Decimal("0.58")  # D07：2 位
 
 
 def test_small_exam_does_not_move_the_needle() -> None:

@@ -1,4 +1,3 @@
-import { PERMISSION } from '@/config/roles'
 import { LAYOUT } from '@/router/layout'
 
 import Forbidden from '@/views/Forbidden.vue'
@@ -10,10 +9,7 @@ import LoginView from '@/views/LoginView.vue'
 import NotFound from '@/views/NotFound.vue'
 import PendingView from '@/views/PendingView.vue'
 import TeachingView from '@/views/TeachingView.vue'
-import AdminConversationDetailView from '@/views/admin/AdminConversationDetailView.vue'
-import AdminConversationsView from '@/views/admin/AdminConversationsView.vue'
-import AdminLeadDetailView from '@/views/admin/AdminLeadDetailView.vue'
-import AdminLeadsView from '@/views/admin/AdminLeadsView.vue'
+import AdminPortalView from '@/views/AdminPortalView.vue'
 import AnalyticsView from '@/views/analytics/AnalyticsView.vue'
 import ExamEntryView from '@/views/practice/ExamEntryView.vue'
 import PracticeHistoryView from '@/views/practice/PracticeHistoryView.vue'
@@ -190,68 +186,19 @@ export const legacyRedirects = [
 ]
 
 /**
- * 后台页面：component 显式给出，未实现的仍用 PendingView 占位。
- * phase 只在占位页写入 meta（对应页面显示「阶段 X 接入」），真实页面不写。
- */
-const adminPage = (path, name, title, phase, permissions = [], component = PendingView) => ({
-  path,
-  name,
-  component,
-  meta: {
-    title,
-    layout: LAYOUT.ADMIN,
-    requiresBackoffice: true,
-    permissions,
-    ...(component === PendingView && phase ? { phase } : {}),
-  },
-})
-
-/**
- * 管理后台只保留 AI 业务管理。
- * 账号与角色由老师平台授权，因此没有用户管理、角色权限页面。
+ * 管理后台：只留一个入口页。
+ *
+ * 新后台是独立构建的单独应用（独立端口 + 独立 token + hash 路由），
+ * 原主站 SPA 里的后台页面已整体删除，这里不再承载任何后台业务页，
+ * 只保留一个说明 + 跳转入口，避免旧书签 / 菜单链接 404。
  */
 export const adminRoutes = [
-  { path: '/admin', name: 'admin', redirect: { name: 'admin-dashboard' } },
-  adminPage('/admin/dashboard', 'admin-dashboard', '数据概览', 7),
-  adminPage(
-    '/admin/conversations',
-    'admin-conversations',
-    '会话记录',
-    7,
-    [PERMISSION.CONVERSATION_SALES_READ, PERMISSION.CONVERSATION_TEACHING_READ],
-    AdminConversationsView,
-  ),
-  adminPage(
-    '/admin/conversations/:conversationId',
-    'admin-conversation-detail',
-    '会话详情',
-    7,
-    [PERMISSION.CONVERSATION_SALES_READ, PERMISSION.CONVERSATION_TEACHING_READ],
-    AdminConversationDetailView,
-  ),
-  adminPage(
-    '/admin/leads',
-    'admin-leads',
-    '客户线索',
-    7,
-    [PERMISSION.LEAD_READ],
-    AdminLeadsView,
-  ),
-  adminPage(
-    '/admin/leads/:leadId',
-    'admin-lead-detail',
-    '线索详情',
-    7,
-    [PERMISSION.LEAD_READ],
-    AdminLeadDetailView,
-  ),
-  adminPage('/admin/courses', 'admin-courses', '课程（只读）', 7, [PERMISSION.COURSE_READ]),
-  adminPage('/admin/questions', 'admin-questions', '题目管理', 7, [PERMISSION.QUESTION_READ]),
-  adminPage('/admin/knowledge', 'admin-knowledge', '知识库', 9, [PERMISSION.KNOWLEDGE_READ]),
-  adminPage('/admin/faq', 'admin-faq', 'FAQ', 9, [PERMISSION.KNOWLEDGE_READ]),
-  adminPage('/admin/analytics', 'admin-analytics', '运营分析', 9, [PERMISSION.ANALYTICS_READ]),
-  adminPage('/admin/settings', 'admin-settings', '系统设置', 9, [PERMISSION.SYSTEM_READ]),
-  adminPage('/admin/monitor', 'admin-monitor', '运行监控', 9, [PERMISSION.SYSTEM_READ]),
+  {
+    path: '/admin',
+    name: 'admin-portal',
+    component: AdminPortalView,
+    meta: { title: '管理后台', layout: LAYOUT.BLANK, requiresBackoffice: true },
+  },
 ]
 
 export const fallbackRoutes = [

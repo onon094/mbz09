@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from contexts.sales_assistant.application.service import SalesService
 from contexts.sales_assistant.infrastructure.course_adapter import MockCourseCatalogAdapter
 from contexts.sales_assistant.infrastructure.faq_retriever import LocalFaqRetriever
+from contexts.sales_assistant.infrastructure.vector_faq_retriever import AsyncLocalFaqRetriever
 from contexts.sales_assistant.infrastructure.vip_reporter import FakeVipReporter
 from contexts.sales_assistant.interface.dependencies import get_sales_service
 from contexts.sales_assistant.interface.router import router
@@ -19,7 +20,7 @@ class FakeLLM:
         self.intent = intent
         self.reply = reply
 
-    async def __call__(self, messages, temperature=None):
+    async def __call__(self, messages, temperature=None, *, source=None):
         system = messages[0]["content"] if messages else ""
         if "意图识别" in system:
             return self.intent
@@ -65,7 +66,7 @@ def make_app(intent="direction_guide", reply="测试回复"):
     service = SalesService(
         llm=FakeLLM(intent=intent, reply=reply),
         course_catalog=MockCourseCatalogAdapter(),
-        faq_retriever=LocalFaqRetriever(),
+        faq_retriever=AsyncLocalFaqRetriever(LocalFaqRetriever()),
         vip_report=FakeVipReporter(),
         lead_repository=FakeLeadRepository(),
         conversation_repository=FakeConversationRepository(),

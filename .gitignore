@@ -23,10 +23,14 @@ htmlcov/
 
 # ---- Node / 前端 ----
 node_modules/
-frontend/
+frontend/node_modules/
 api-front-dev/
+# 只忽略构建产物与依赖，不忽略整个 frontend/：
+# 否则新增的前端源码（如 views/AdminPortalView.vue）无法 git add 入库。
 frontend/dist/
 frontend/.vite/
+frontend/admin(1)/admin/dist/
+frontend/admin(1)/admin/node_modules/
 *.tsbuildinfo
 
 # ---- IDE / OS ----
@@ -75,3 +79,5 @@ tmp/
 data/vector.db
 uploads/
 contexts/sales_assistant/data/faq.md.state.json
+# 后台「系统配置」的可改项覆盖值：本机运行状态，不入库
+data/admin_runtime.json

@@ -16,7 +16,8 @@ class SharedLLMAdapter:
         *,
         temperature: float | None = None,
     ) -> str:
-        return await self._client.ainvoke(messages, temperature=temperature)
+        # source 用于后台 token 用量按模块统计，非业务参数。
+        return await self._client.ainvoke(messages, temperature=temperature, source="teaching")
 
     async def stream(
         self,
@@ -24,6 +25,8 @@ class SharedLLMAdapter:
         *,
         temperature: float | None = None,
     ) -> AsyncIterator[str]:
-        async with aclosing(self._client.astream(messages, temperature=temperature)) as chunks:
+        async with aclosing(
+            self._client.astream(messages, temperature=temperature, source="teaching")
+        ) as chunks:
             async for piece in chunks:
                 yield piece

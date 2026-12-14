@@ -21,6 +21,8 @@ class Weakness:
     reason: str
     actions: tuple[Action, ...]
     source: AttributionSource
+    #: 该章节错题题干（最多 5 条）。到不了知识点级——无知识点表。
+    wrong_questions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

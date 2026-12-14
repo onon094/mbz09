@@ -6,13 +6,15 @@ import { analyticsApi } from '@/api'
 import TrendChart from '@/components/analytics/TrendChart.vue'
 import { useAuthStore } from '@/stores'
 import { formatDateTime } from '@/utils/datetime'
+import { fixed2, percent2 as percent } from '@/utils/format'
 
 /**
  * 学情分析（learning_analytics）。
  *
  * 三条展示规则直接来自接口约定：
- * - `accuracy` 是 0~1 小数，展示成 62.5% 而不是 0.625%；
- * - `chapter_title` 恒为 null，降级成「章节 ch_02」，不显示 null；
+ * - `accuracy` 是 0~1 小数，展示成 62.50% 而不是 0.625%（D10：统一 2 位小数）；
+ * - `chapter_title` 由后端调老师平台 `getChapterVideo` 解析成真实章节名（D04 已闭环）；
+ *   平台取不到时降级成「未命名章节」，不显示雪花编号、不显示 null；
  * - 没有数据就显示「暂无数据」，不显示 0%（0% 会让学生以为自己全错）。
  */
 const auth = useAuthStore()
@@ -57,20 +59,26 @@ async function load() {
   loading.value = false
 }
 
-/** 0~1 比例 → 百分比文案；null 显示「—」。 */
-function percent(value) {
-  if (value === null || value === undefined) return '—'
-  const num = Number(value) * 100
-  if (!Number.isFinite(num)) return '—'
-  return `${num % 1 === 0 ? num : num.toFixed(1)}%`
-}
-
-/** 章节标题缺失时用 ID 兜底，绝不显示 null。 */
+/**
+ * 章节名来自老师平台 `getChapterVideo`（后端已解析成 `chapter_title`）。
+ * 仍未解析出来时统一显示「未命名章节」——**不再暴露雪花编号**，编号对老师没有意义。
+ */
 function chapterLabel(item) {
-  return item.chapter_title || `章节 ${item.chapter_id}`
+  return item.chapter_title || '未命名章节'
 }
 
 const hasTrend = computed(() => Boolean(trend.value?.points?.length))
+
+/** 分章节明细（后端已按作答量倒序）。 */
+const chapters = computed(() => profile.value?.chapters ?? [])
+
+/** 正确率越低越显眼：<50% 标红、<70% 标橙，其余用中性色。 */
+function rateTone(rate) {
+  if (rate === null || rate === undefined) return 'muted'
+  if (rate < 0.5) return 'danger'
+  if (rate < 0.7) return 'warning'
+  return 'ok'
+}
 </script>
 
 <template>
@@ -96,7 +104,7 @@ const hasTrend = computed(() => Boolean(trend.value?.points?.length))
       <article class="card">
         <p class="card__label">主观题平均分</p>
         <p class="card__value">
-          {{ loading ? '…' : profileError ? '—' : (profile?.subjective_avg ?? '—') }}
+          {{ loading ? '…' : profileError ? '—' : fixed2(profile?.subjective_avg) }}
         </p>
         <p class="card__hint">满分 10 分制</p>
       </article>
@@ -112,6 +120,34 @@ const hasTrend = computed(() => Boolean(trend.value?.points?.length))
 
     <p v-if="profileError" class="alert" role="alert">{{ profileError }}</p>
 
+    <!-- 分章节掌握度（FR-022 章节视角） -->
+    <section class="panel">
+      <header class="panel__head">
+        <h2 class="panel__title">分章节掌握度</h2>
+        <span class="panel__hint">只统计有章节归属且已判分的作答</span>
+      </header>
+
+      <p v-if="loading" class="state">正在加载章节…</p>
+      <p v-else-if="profileError" class="state">章节数据暂不可用（画像接口未返回）。</p>
+      <p v-else-if="!chapters.length" class="state">暂无数据，完成一次练习后这里会按章节拆分。</p>
+      <ul v-else class="chapters">
+        <li v-for="item in chapters" :key="item.chapter_id" class="chapter">
+          <span class="chapter__name">{{ chapterLabel(item) }}</span>
+          <span class="chapter__bar" aria-hidden="true">
+            <span
+              class="chapter__bar-fill"
+              :class="`chapter__bar-fill--${rateTone(item.accuracy)}`"
+              :style="{ width: item.accuracy === null ? '0%' : `${Math.round(item.accuracy * 100)}%` }"
+            />
+          </span>
+          <span class="chapter__rate" :class="`chapter__rate--${rateTone(item.accuracy)}`">
+            {{ item.accuracy === null ? '—' : percent(item.accuracy) }}
+          </span>
+          <span class="chapter__count">{{ item.judged_correct }}/{{ item.judged_total }} 题</span>
+        </li>
+      </ul>
+    </section>
+
     <!-- 趋势 -->
     <section class="panel">
       <header class="panel__head">
@@ -122,7 +158,7 @@ const hasTrend = computed(() => Boolean(trend.value?.points?.length))
       <p v-if="trendError" class="alert" role="alert">{{ trendError }}</p>
       <p v-else-if="loading" class="state">正在加载趋势…</p>
       <p v-else-if="!hasTrend" class="state">暂无数据，完成一次练习或考试后这里会出现趋势。</p>
-      <TrendChart v-else :points="trend.points" />
+      <TrendChart v-else :series="trend.series" :dates="trend.dates" :points="trend.points" />
     </section>
 
     <!-- 薄弱点 -->
@@ -140,9 +176,14 @@ const hasTrend = computed(() => Boolean(trend.value?.points?.length))
         <li v-for="item in weaknesses.items" :key="item.chapter_id" class="weak__item">
           <div class="weak__head">
             <span class="weak__chapter">{{ chapterLabel(item) }}</span>
-            <span class="weak__rate">正确率 {{ percent(item.accuracy) }}</span>
+            <!-- 薄弱点是「练习/考试加权后的掌握度」，与上面按原始对错算的正确率口径不同，
+                 所以这里不叫正确率，避免同一页出现两个都叫正确率却不相等的数字。 -->
+            <span class="weak__rate">掌握度 {{ percent(item.accuracy) }}</span>
           </div>
           <p class="weak__reason">{{ item.reason }}</p>
+          <ul v-if="item.wrong_questions?.length" class="weak__stems">
+            <li v-for="stem in item.wrong_questions" :key="stem" class="weak__stem">{{ stem }}</li>
+          </ul>
           <div v-if="item.actions.length" class="weak__actions">
             <RouterLink
               v-for="action in item.actions"
@@ -260,6 +301,112 @@ const hasTrend = computed(() => Boolean(trend.value?.points?.length))
   font-size: 12px;
 }
 
+/* 分章节掌握度 */
+.chapters {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.chapter {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) minmax(120px, 2fr) 72px 88px;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.chapter__name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chapter__bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.chapter__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text-faint);
+}
+
+.chapter__bar-fill--danger {
+  background: var(--danger-600);
+}
+
+.chapter__bar-fill--warning {
+  background: var(--warning-600);
+}
+
+.chapter__bar-fill--ok {
+  background: var(--success-600, #27ae60);
+}
+
+.chapter__rate {
+  font-size: 13px;
+  font-weight: 650;
+  text-align: right;
+}
+
+.chapter__rate--danger {
+  color: var(--danger-600);
+}
+
+.chapter__rate--warning {
+  color: var(--warning-600);
+}
+
+.chapter__rate--muted {
+  color: var(--text-faint);
+}
+
+.chapter__count {
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+@media (max-width: 640px) {
+  .chapter {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      'name count'
+      'bar bar'
+      'rate rate';
+  }
+
+  .chapter__name {
+    grid-area: name;
+  }
+
+  .chapter__count {
+    grid-area: count;
+  }
+
+  .chapter__bar {
+    grid-area: bar;
+  }
+
+  .chapter__rate {
+    grid-area: rate;
+    text-align: left;
+  }
+}
+
 .weak {
   list-style: none;
   margin: 0;
@@ -310,5 +457,20 @@ const hasTrend = computed(() => Boolean(trend.value?.points?.length))
 .weak__action {
   height: 32px;
   font-size: 12px;
+}
+
+/* D06：错题题干摘要（最多 5 条） */
+.weak__stems {
+  margin: var(--sp-2) 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.weak__stem {
+  line-height: 1.6;
 }
 </style>

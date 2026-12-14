@@ -16,15 +16,39 @@ class ConversationRepository:
         self._store = conversation_store
         self._identity = identity
 
-    async def append_message(self, *, role: str, message: str, conversation_id: str) -> None:
-        """追加一条会话消息（user 或 assistant）。"""
-        await self._store.append_message(
+    async def append_message(self, *, role: str, message: str, conversation_id: str) -> str | None:
+        """追加一条会话消息（user 或 assistant），返回 message_id。"""
+        item = await self._store.append_message(
             identity=self._identity,
             source="sales",
             role=role,
             message=message,
             conversation_id=conversation_id,
         )
+        return getattr(item, "message_id", None)
+
+    async def list_recent_messages(self, conversation_id: str, limit: int = 6) -> list[dict]:
+        """取最近 N 条消息（含助手回复），用于意图识别与话术生成的上下文。
+
+        只读一次分页：sales 侧上下文不需要回溯整段历史，最近 6 条足够判断
+        「这句是接着上一轮在问什么」。读失败时返回空列表，不阻断对话。
+        """
+        try:
+            items = await self._store.list_messages(
+                identity=self._identity,
+                source="sales",
+                conversation_id=conversation_id,
+                limit=max(1, min(limit, 20)),
+            )
+        except NotFoundError:
+            return []  # 新会话还没建头，等价于没有历史
+        except Exception:  # noqa: BLE001 - 上下文缺失只能降级，不能影响回复
+            return []
+        return [
+            {"role": item.role, "message": item.message}
+            for item in items
+            if getattr(item, "role", None) in {"user", "assistant"}
+        ]
 
     async def list_user_messages(self, conversation_id: str) -> list[str]:
         """取这个会话里用户说过的所有话（role=user），用于“状态失忆时恢复”。

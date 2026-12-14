@@ -54,8 +54,8 @@ def test_fallback_attribution_text_uses_chapter_and_percent() -> None:
     assert {a.type for a in result.actions} == {"practice", "review"}
 
 
-def test_fallback_uses_chapter_id_when_title_missing() -> None:
-    """chapterTitle 可为空时降级为「章节 {id}」。"""
+def test_fallback_hides_chapter_id_when_title_missing() -> None:
+    """章节名解析不到时降级为「未命名章节」——不把雪花编号丢给老师看。"""
     evidence = ChapterEvidence(
         chapter_id="ch_02",
         chapter_title=None,
@@ -64,7 +64,8 @@ def test_fallback_uses_chapter_id_when_title_missing() -> None:
         by_session_type={},
     )
     result = FallbackAttribution().build(evidence)
-    assert "章节 ch_02" in result.reason
+    assert "未命名章节" in result.reason
+    assert "ch_02" not in result.reason
 
 
 def test_fallback_respects_max_actions() -> None:

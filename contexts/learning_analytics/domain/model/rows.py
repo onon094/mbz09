@@ -1,8 +1,9 @@
 """仓储返回的行模型（纯数据，不含 ORM）。
 
 字段与 shared 的 v0.5 表一一对应，由 infrastructure 层负责映射。
-chapter_title 允许为空：当前数据基线只有 chapter_id，没有章节标题表，
-接口先按「章节 {id}」降级展示，待公共视图就绪后回填。
+chapter_title 由仓储层从老师平台 `getChapterVideo` 解析回填（见
+infrastructure/chapter_catalog.py）；平台取不到时为空，接口降级为「未命名章节」，
+不暴露 chapter_id。
 """
 
 from __future__ import annotations
@@ -26,6 +27,9 @@ class AnswerRow:
     is_correct: bool | None
     score: object | None
     answered_at: datetime
+    #: 题干（practice_question.content["stem"]），用于归因里的「错题摘要」。
+    #: 到不了知识点级——无知识点表（见修复报告 D06 已知限制）。
+    stem: str | None = None
 
 
 @dataclass(frozen=True)

@@ -72,11 +72,15 @@ async def test_embedding_adapter_requires_config_and_orders_vectors():
 
 
 async def test_shared_llm_adapter_and_config_from_settings():
+    seen_sources = []
+
     class FakeSharedLLM:
-        async def ainvoke(self, messages, temperature=None):
+        async def ainvoke(self, messages, temperature=None, *, source=None):
+            seen_sources.append(source)
             return "ok"
 
-        async def astream(self, messages, temperature=None):
+        async def astream(self, messages, temperature=None, *, source=None):
+            seen_sources.append(source)
             yield "a"
             yield "b"
 
@@ -84,6 +88,8 @@ async def test_shared_llm_adapter_and_config_from_settings():
     assert await adapter.generate([{"role": "user", "content": "hi"}]) == "ok"
     chunks = [c async for c in adapter.stream([{"role": "user", "content": "hi"}])]
     assert chunks == ["a", "b"]
+    # 来源标记用于后台 token 用量分模块统计
+    assert seen_sources == ["teaching", "teaching"]
 
     cfg = TeachingConfig.from_settings(Settings(_env_file=None))
     assert cfg.collection_name == "teaching_assistant_chunks"

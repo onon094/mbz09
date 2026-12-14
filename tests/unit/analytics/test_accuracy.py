@@ -47,7 +47,7 @@ def test_weighted_applies_weight_to_numerator_and_denominator() -> None:
         ]
     )
     # (60*1 + 2*2) / (100*1 + 5*2) = 64/110
-    assert acc.value == Decimal("0.5818")
+    assert acc.value == Decimal("0.58")  # D07：对外 2 位小数
 
 
 def test_weighted_differs_from_naive_average() -> None:

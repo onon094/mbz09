@@ -46,7 +46,12 @@ class FakeReader:
     def __init__(self, record: LeadRecord | None) -> None:
         self._record = record
 
-    async def list_leads(self, *, status, keyword, page, page_size):
+    async def list_leads(
+        self, *, status, keyword, page, page_size, source=None, category_id=None, vip_registered=None
+    ):
+        # 后台列表已支持来源 / 分类 / VIP 三个附加筛选（新后台筛选栏），
+        # 假实现要跟着端口签名走，否则用例只会测到参数不匹配。
+        del source, category_id, vip_registered
         if self._record is None:
             return [], 0
         return [

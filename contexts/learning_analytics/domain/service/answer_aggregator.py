@@ -12,6 +12,8 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
+from ..model.accuracy import Accuracy
+from ..model.profile import ChapterMastery
 from ..model.rows import (
     AnswerRow,
     ChapterDailyRow,
@@ -117,6 +119,37 @@ def type_stats(answers: list[AnswerRow]) -> list[ChapterTypeStat]:
         )
         for (chapter_id, question_type), (total, correct) in buckets.items()
     ]
+
+
+def chapter_overview(answers: list[AnswerRow]) -> list[ChapterMastery]:
+    """按章节汇总作答量与正确率（分章节展示用）。
+
+    与趋势/薄弱点同口径：只算有章节归属的作答；排序按作答量倒序，
+    题多的章节排前面，便于老师先看主战场。
+    """
+    buckets: dict[str, list[int]] = {}
+    titles: dict[str, str | None] = {}
+    for answer in answers:
+        if not has_chapter(answer):
+            continue
+        stat = buckets.setdefault(answer.chapter_id, [0, 0])  # type: ignore[arg-type]
+        stat[0] += 1
+        if answer.is_correct:
+            stat[1] += 1
+        titles.setdefault(answer.chapter_id, answer.chapter_title)  # type: ignore[arg-type]
+
+    items = [
+        ChapterMastery(
+            chapter_id=chapter_id,
+            chapter_title=titles.get(chapter_id),
+            judged_total=total,
+            judged_correct=correct,
+            accuracy=Accuracy.of(correct, total),
+        )
+        for chapter_id, (total, correct) in buckets.items()
+    ]
+    items.sort(key=lambda item: (-item.judged_total, item.chapter_id))
+    return items
 
 
 def group_by_chapter_any(rows) -> dict[str, list]:

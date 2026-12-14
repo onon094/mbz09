@@ -25,8 +25,8 @@ def test_normalize_unknown_returns_none():
     assert normalize_intent(None) is None
 
 
-def test_has_exactly_five_intents():
-    """确认只有需求里的 5 类意图。"""
+def test_has_five_business_intents_plus_fallback():
+    """需求里的 5 类业务意图 + 1 个内部 fallback（报告 P0-1）。"""
     values = {item.value for item in Intent}
     assert values == {
         "direction_guide",
@@ -34,6 +34,8 @@ def test_has_exactly_five_intents():
         "enrollment_faq",
         "study_faq",
         "lead_capture",
+        # 兜底：让模型拿不准时明确说「不确定」，而不是硬套前五类
+        "fallback",
     }
 
 

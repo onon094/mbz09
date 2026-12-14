@@ -477,7 +477,9 @@ class ExamPaperGeneratorAdapter:
         for attempt in range(MAX_RETRIES + 1):
             try:
                 async with semaphore:
-                    text = await ainvoke_llm(messages, temperature=GENERATION_TEMPERATURE)
+                    text = await ainvoke_llm(
+                        messages, temperature=GENERATION_TEMPERATURE, source="exam_paper"
+                    )
                 payload = parse_json_object(text)
                 if payload is None:
                     raise ValueError("模型输出不是 JSON 对象")

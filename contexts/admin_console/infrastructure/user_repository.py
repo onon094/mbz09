@@ -215,18 +215,51 @@ class SqlUserAdminRepository:
         display_name: str | None,
         password_hash: str | None,
         role_codes: Sequence[str],
+        phone: str | None = None,
+        status: str = "active",
     ) -> str:
         user = SysUser(
             username=username,
             display_name=display_name,
             password_hash=password_hash,
-            status="active",
+            phone=phone,
+            status=status,
         )
         self._session.add(user)
         await self._session.flush()
         if role_codes:
             await self.replace_roles(user.user_id, role_codes)
         return user.user_id
+
+    async def update_profile(
+        self,
+        user_id: str,
+        *,
+        username: str | None = None,
+        display_name: str | None = None,
+        phone: str | None = None,
+    ) -> None:
+        """改资料（用户名 / 昵称 / 手机号）。password_hash 不在这里改。"""
+        values: dict = {}
+        if username is not None:
+            values["username"] = username
+        if display_name is not None:
+            values["display_name"] = display_name
+        if phone is not None:
+            values["phone"] = phone
+        if not values:
+            return
+        await self._session.execute(
+            update(SysUser).where(SysUser.user_id == user_id).values(**values)
+        )
+        await self._session.flush()
+
+    async def set_password(self, user_id: str, password_hash: str) -> None:
+        """重置密码：只写 hash，绝不落明文。"""
+        await self._session.execute(
+            update(SysUser).where(SysUser.user_id == user_id).values(password_hash=password_hash)
+        )
+        await self._session.flush()
 
     async def delete_user(self, user_id: str) -> None:
         """物理删除用户及其角色绑定。

@@ -117,6 +117,48 @@ def test_forbidden_when_accessing_other_student(client: TestClient) -> None:
     assert resp.json()["code"] == "FORBIDDEN"
 
 
+class _PermResult:
+    def __init__(self, row) -> None:
+        self._row = row
+
+    def first(self):
+        return self._row
+
+
+class _PermSession:
+    """只回答「该账号是否持有某权限码」的假会话。"""
+
+    def __init__(self, row) -> None:
+        self._row = row
+
+    async def execute(self, stmt):
+        return _PermResult(self._row)
+
+
+def _admin_client(permission_row) -> TestClient:
+    app = _build_app(FakeRepository([_answer("c1", True)]))
+    app.dependency_overrides[get_db] = lambda: _PermSession(permission_row)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(user_id="admin_1")
+    return TestClient(app)
+
+
+def test_backoffice_with_permission_can_read_other_student() -> None:
+    # 新管理后台的学员详情页按 admin:student:read 查看任意学员学情
+    client = _admin_client(("admin:student:read",))
+
+    for path in ("profile", "trend", "weaknesses"):
+        resp = client.get(f"/api/v1/analytics/students/stu_9/{path}")
+        assert resp.status_code == 200, path
+
+
+def test_backoffice_without_permission_still_forbidden() -> None:
+    client = _admin_client(None)
+
+    resp = client.get("/api/v1/analytics/students/stu_9/profile")
+    assert resp.status_code == 403
+    assert resp.json()["code"] == "FORBIDDEN"
+
+
 def test_trend_returns_snake_case_points(client: TestClient) -> None:
     resp = client.get("/api/v1/analytics/students/stu_1/trend")
     assert resp.status_code == 200

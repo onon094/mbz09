@@ -117,8 +117,12 @@ class FakeReviewer:
         self.responses = list(responses)
         self.calls = 0
 
-    async def __call__(self, messages, temperature=None):
+    async def __call__(self, messages, temperature=None, *, source=None):
+        # 真实入口是 `ainvoke_llm(..., source="exam_paper")`：替身必须吃下这个关键字，
+        # 否则 TypeError 会被适配器当成"模型输出非法"反复重试（表现为 calls == 0）。
         self.calls += 1
+        self.sources = getattr(self, "sources", [])
+        self.sources.append(source)
         if not self.responses:
             raise RuntimeError("no response")
         response = self.responses.pop(0)
@@ -134,8 +138,12 @@ class ContentAwareReviewer:
         self.low_marker = low_marker
         self.calls = 0
 
-    async def __call__(self, messages, temperature=None):
+    async def __call__(self, messages, temperature=None, *, source=None):
+        # 真实入口是 `ainvoke_llm(..., source="exam_paper")`：替身必须吃下这个关键字，
+        # 否则 TypeError 会被适配器当成"模型输出非法"反复重试（表现为 calls == 0）。
         self.calls += 1
+        self.sources = getattr(self, "sources", [])
+        self.sources.append(source)
         user = messages[-1]["content"]
         if self.low_marker in user:
             return json.dumps(review_payload(faithfulness=3), ensure_ascii=False)
@@ -152,8 +160,12 @@ class FakeGenerationLLM:
         }
         self.calls = 0
 
-    async def __call__(self, messages, temperature=None):
+    async def __call__(self, messages, temperature=None, *, source=None):
+        # 真实入口是 `ainvoke_llm(..., source="exam_paper")`：替身必须吃下这个关键字，
+        # 否则 TypeError 会被适配器当成"模型输出非法"反复重试（表现为 calls == 0）。
         self.calls += 1
+        self.sources = getattr(self, "sources", [])
+        self.sources.append(source)
         system = messages[0]["content"]
         if "【题型】indefinite" in system:
             question_type = "indefinite"

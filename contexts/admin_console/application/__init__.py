@@ -27,6 +27,18 @@ from .kb import GetKbStatus, RebuildKnowledgeBase
 from .leads import AddFollowUp, GetLead, ListLeads
 from .practice_records import GetPracticeAnswers, ListPracticeSessions
 from .questions import ListQuestions
+from .rbac import (
+    CreatePermission,
+    CreateRole,
+    DeletePermission,
+    DeleteRole,
+    ListPermissions,
+    ListRoleMatrix,
+    PermissionTree,
+    UpdatePermission,
+    UpdateRole,
+)
+from .runtime import GetRuntimeConfig, HealthCheck, KbTasks, TokenUsage, UpdateRuntimeConfig
 from .trigger_indexing import TriggerIndexing
 from .upload_document import UploadDocument
 from .users import (
@@ -36,6 +48,8 @@ from .users import (
     ListRoles,
     ListUsers,
     ReplaceRolePermissions,
+    ResetUserPassword,
+    UpdateUser,
     UpdateUserStatus,
 )
 
@@ -69,4 +83,20 @@ __all__ = [
     "RebuildFaq",
     "GetFaqKbStatus",
     "ListAuditLogs",
+    "UpdateUser",
+    "ResetUserPassword",
+    "ListRoleMatrix",
+    "CreateRole",
+    "UpdateRole",
+    "DeleteRole",
+    "ListPermissions",
+    "PermissionTree",
+    "CreatePermission",
+    "UpdatePermission",
+    "DeletePermission",
+    "GetRuntimeConfig",
+    "UpdateRuntimeConfig",
+    "HealthCheck",
+    "KbTasks",
+    "TokenUsage",
 ]

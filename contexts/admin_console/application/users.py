@@ -18,6 +18,10 @@ from ..domain.ports import AuditLogPort, UserAdminPort
 from .authorize import ALL_PERMISSIONS, PERM_USER_READ, PERM_USER_WRITE, ensure_permission
 from .config import DEFAULT_CONFIG, AdminConfig
 
+#: 自建权限码格式：`admin:<模块>:<动作>`，沿用内置码的三段风格，
+#: `admin:not-exist` 这类两段写法视为手误直接拒绝。
+CUSTOM_PERMISSION_PATTERN = re.compile(r"^admin:[a-z0-9_\-]+:[a-z0-9_\-]+$")
+
 ALLOWED_USER_STATUS = ("active", "disabled")
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.@-]{3,100}$")
 MIN_PASSWORD_LEN = 8
@@ -156,6 +160,8 @@ class CreateUser:
         password: str,
         display_name: str | None = None,
         role_codes: list[str] | None = None,
+        phone: str | None = None,
+        status: str = "active",
     ) -> AdminUserSummary:
         ensure_permission(granted, PERM_USER_WRITE)
         username = (username or "").strip()
@@ -173,11 +179,15 @@ class CreateUser:
             if unknown:
                 raise InvalidFilterError(f"角色不存在：{', '.join(sorted(unknown))}")
 
+        if status not in ALLOWED_USER_STATUS:
+            raise InvalidFilterError("status 只能是 active 或 disabled")
         user_id = await self._repository.create_user(
             username=username,
             display_name=(display_name or "").strip() or None,
             password_hash=hash_password(password),
             role_codes=role_codes,
+            phone=(phone or "").strip() or None,
+            status=status,
         )
         if self._audit is not None:
             await self._audit.append(
@@ -240,7 +250,13 @@ class ReplaceRolePermissions:
         role = await self._repository.get_role(role_id)
         if role is None:
             raise NotFoundError("角色不存在")
-        unknown = [c for c in permission_codes if c not in ALL_PERMISSIONS]
+        # 已知码来自内置字典；自建权限码必须符合 `admin:模块:动作` 三段格式
+        # （新后台「权限码管理」允许自建，所以不能只认死字典，也不能放过纯手误）。
+        unknown = [
+            c
+            for c in permission_codes
+            if c not in ALL_PERMISSIONS and not CUSTOM_PERMISSION_PATTERN.match(str(c))
+        ]
         if unknown:
             raise InvalidFilterError(f"未知权限码：{', '.join(sorted(unknown))}")
         if role.role_code == "admin" and "admin:user:write" not in permission_codes:
@@ -260,3 +276,98 @@ class ReplaceRolePermissions:
         updated = await self._repository.get_role(role.role_id)
         assert updated is not None
         return updated
+
+
+class UpdateUser:
+    """改账号资料（用户名 / 昵称 / 手机号）。
+
+    不在这里改密码 —— 密码走 `ResetUserPassword`，避免「改资料」顺手把口令重置了。
+    """
+
+    def __init__(self, repository: UserAdminPort, audit: AuditLogPort | None = None) -> None:
+        self._repository = repository
+        self._audit = audit
+
+    async def execute(
+        self,
+        *,
+        granted: frozenset[str],
+        operator_id: str,
+        user_id: str,
+        username: str | None = None,
+        display_name: str | None = None,
+        phone: str | None = None,
+    ) -> AdminUserSummary:
+        ensure_permission(granted, PERM_USER_WRITE)
+        before = await self._repository.get_user(user_id)
+        if before is None:
+            raise NotFoundError("用户不存在")
+
+        if username is not None:
+            username = username.strip()
+            if not USERNAME_PATTERN.match(username):
+                raise InvalidFilterError("用户名需 3-100 位，仅允许字母/数字/_.@-")
+            if username != before.username and await self._repository.username_exists(username):
+                raise InvalidFilterError("用户名已存在")
+
+        clean_display = None
+        if display_name is not None:
+            clean_display = display_name.strip() or None
+        clean_phone = None
+        if phone is not None:
+            clean_phone = phone.strip() or None
+
+        await self._repository.update_profile(
+            user_id,
+            username=username,
+            display_name=clean_display,
+            phone=clean_phone,
+        )
+        if self._audit is not None:
+            await self._audit.append(
+                operator_id=operator_id,
+                action="user.update",
+                target_type="sys_user",
+                target_id=user_id,
+                before={"username": before.username, "display_name": before.display_name},
+                after={"username": username, "display_name": display_name},
+            )
+        updated = await self._repository.get_user(user_id)
+        assert updated is not None
+        return updated
+
+
+class ResetUserPassword:
+    """管理员重置口令（只写 hash）。
+
+    二次确认与「重置后通知本人」由前端/流程负责，这里只做最小权限与长度校验。
+    """
+
+    def __init__(self, repository: UserAdminPort, audit: AuditLogPort | None = None) -> None:
+        self._repository = repository
+        self._audit = audit
+
+    async def execute(
+        self,
+        *,
+        granted: frozenset[str],
+        operator_id: str,
+        user_id: str,
+        password: str,
+    ) -> None:
+        ensure_permission(granted, PERM_USER_WRITE)
+        if len(password or "") < MIN_PASSWORD_LEN:
+            raise InvalidFilterError(f"口令至少 {MIN_PASSWORD_LEN} 位")
+        user = await self._repository.get_user(user_id)
+        if user is None:
+            raise NotFoundError("用户不存在")
+        await self._repository.set_password(user_id, hash_password(password))
+        if self._audit is not None:
+            await self._audit.append(
+                operator_id=operator_id,
+                action="user.reset_password",
+                target_type="sys_user",
+                target_id=user_id,
+                before=None,
+                after={"username": user.username},
+            )
