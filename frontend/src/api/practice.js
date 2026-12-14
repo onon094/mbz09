@@ -21,6 +21,7 @@ import { isMockedKey } from '@/mocks'
 import { createMockAdapter } from '@/mocks/adapter'
 import { resolveMockHandler } from '@/mocks/registry'
 
+import { authStorage } from './authStorage'
 import { normalizeError } from './error'
 import { ensurePracticeToken, practiceToken } from './practiceToken'
 
@@ -41,7 +42,9 @@ function buildClient() {
   const instance = axios.create({ baseURL: BASE_URL, timeout: READ_TIMEOUT })
 
   instance.interceptors.request.use((config) => {
-    const token = practiceToken.get(currentIdentity)
+    // 练习接口在后端校验的是本站 JWT（get_current_user）。练习凭证只在「开始练习/考试」
+    // 出题时领取，若这里只认练习凭证，登录后直接进记录/结果页会因缺 Authorization 而 401。
+    const token = practiceToken.get(currentIdentity) || authStorage.getToken()
     if (token) config.headers.Authorization = `Bearer ${token}`
 
     if (config.mockKey && isMockedKey(config.mockKey)) {
