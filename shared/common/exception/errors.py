@@ -46,6 +46,19 @@ class UnauthorizedError(AppError):
     message = "未登录或登录已失效"
 
 
+class PlatformSessionError(AppError):
+    """老师平台会话失效。
+
+    与本站登录失效（UNAUTHORIZED）严格区分：本站 JWT 仍然有效，只是服务端缓存的
+    平台 token 过期/缺失，用户重新走一次平台登录即可。前端据此提示「平台登录已过期」，
+    不能把本站会话一起清掉，否则会把一个下游失败升级成整站登出。
+    """
+
+    status_code = 401
+    code = "PLATFORM_SESSION_EXPIRED"
+    message = "老师平台登录状态已失效，请重新登录"
+
+
 class ForbiddenError(AppError):
     status_code = 403
     code = "FORBIDDEN"

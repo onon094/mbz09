@@ -1,0 +1,60 @@
+/**
+ * 设计令牌：现代浅色 AI 教育 SaaS。
+ * 所有颜色/间距/圆角只在此处定义，组件不写死色值。
+ */
+:root {
+  /* 品牌 */
+  --brand-700: #4338ca;
+  --brand-600: #4f46e5;
+  --brand-500: #6366f1;
+  --brand-100: #eef0ff;
+  --brand-50: #f6f7ff;
+
+  /* 功能色：学习成功用青绿，警示用琥珀，危险用红 */
+  --success-600: #0f9f7a;
+  --success-100: #e6f7f1;
+  --teal-500: #14b8a6;
+  --warning-600: #b45309;
+  --warning-100: #fef3c7;
+  --danger-600: #dc2626;
+  --danger-100: #fee2e2;
+
+  /* 中性 */
+  --bg: #f7f8fb;
+  --surface: #ffffff;
+  --surface-2: #fbfbfd;
+  --surface-3: #f1f3f8;
+  --border: #e6e8ef;
+  --border-strong: #d5d9e4;
+  --text: #1b1f2a;
+  --text-muted: #5b6472;
+  --text-faint: #98a1b2;
+
+  /* 间距（8px 基准） */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+  --sp-8: 64px;
+
+  /* 圆角 */
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* 阴影：克制 */
+  --shadow-sm: 0 1px 2px rgba(27, 31, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(27, 31, 42, 0.08);
+  --shadow-lg: 0 16px 40px rgba(27, 31, 42, 0.12);
+
+  /* 布局尺寸 */
+  --header-h: 64px;
+  --admin-sidebar-w: 232px;
+  --admin-topbar-h: 60px;
+  --page-max: 1200px;
+  --page-pad: var(--sp-5);
+}

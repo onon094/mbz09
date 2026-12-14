@@ -9,6 +9,8 @@ description = "马帮智 AI 平台：多上下文（DDD）架构的 AI 应用后
 requires-python = ">=3.10"
 dependencies = [
   "fastapi==0.115.5",
+  "python-multipart==0.0.32",
+  "PyMuPDF==1.28.2",
   "uvicorn[standard]==0.32.0",
   "pydantic==2.9.2",
   "pydantic-settings==2.6.1",

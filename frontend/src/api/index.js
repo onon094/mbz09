@@ -1,12 +1,41 @@
 /**
- * 接口层：按业务上下文分文件，组件不直接写 URL。
- * 例如：export * from './sales'  / './exam'
+ * 接口层统一出口。组件只从这里取 service，不写 URL。
+ *
+ * 数据来源分两类，不要混用：
+ * - 老师平台（platform）：登录、用户、课程、视频，请求头 `token`，直连 www.mbz-edu.cn；
+ * - 本系统后端（其余）：Bearer + `/api/v1`，契约见各模块前端需求文档。
  */
-import request from './request'
+import request, { BASE_URL } from './client'
+import { analyticsApi } from './analytics'
+import { authApi } from './auth'
+import { courseSource } from './courseSource'
+import { ERROR_CODES, normalizeError } from './error'
+import { healthApi } from './health'
+import { COURSE_STATUS, learningApi } from './learning'
+import { platformApi } from './platform'
+import { practiceApi, setPracticeIdentity } from './practice'
+import { ensurePracticeToken, practiceToken } from './practiceToken'
+import { salesApi } from './sales'
+import { teachingApi } from './teaching'
 
-export const healthApi = {
-  ping: () => request.get('/health'),
-  ready: () => request.get('/health/ready'),
+export {
+  request,
+  BASE_URL,
+  ERROR_CODES,
+  normalizeError,
+  authApi,
+  healthApi,
+  learningApi,
+  platformApi,
+  courseSource,
+  salesApi,
+  teachingApi,
+  practiceApi,
+  practiceToken,
+  ensurePracticeToken,
+  setPracticeIdentity,
+  analyticsApi,
+  COURSE_STATUS,
 }
 
 export default request

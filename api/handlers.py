@@ -55,6 +55,13 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
+        # 之前这里不打日志，4xx 一旦来自框架内部（而非业务 AppError）就完全查不到线索
+        logger.warning(
+            "http_exception status=%s detail=%s path=%s",
+            exc.status_code,
+            exc.detail,
+            request.url.path,
+        )
         codes = {
             400: "APP_ERROR",
             401: "UNAUTHORIZED",

@@ -308,8 +308,20 @@ async def test_seed_is_explicit_idempotent_and_cannot_take_over_account(app, mon
     await seed.seed("newadmin", "long-admin-password")
     with pytest.raises(ValueError):
         await seed.seed("admin", "wrong-password-long")
+    from scripts.seed_rbac import ALL_ADMIN_PERMISSIONS
+
     async with app.state.session_factory() as db:
-        assert await db.scalar(select(func.count()).select_from(SysRolePermission)) == 3
+        # 权限码必须与 authorize.ALL_PERMISSIONS 一致（含三期 3 个），
+        # 历史上「代码校验 9 个、库里只种 3 个」正是后台全 403 的根因。
+        admin_role_id = await db.scalar(
+            select(SysRole.role_id).where(SysRole.role_code == "admin")
+        )
+        admin_permissions = await db.scalar(
+            select(func.count())
+            .select_from(SysRolePermission)
+            .where(SysRolePermission.role_id == admin_role_id)
+        )
+        assert admin_permissions == len(ALL_ADMIN_PERMISSIONS)
         assert await db.scalar(select(func.count()).select_from(SysUserRole)) == 1
 
 
