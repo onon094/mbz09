@@ -68,12 +68,7 @@ export const practiceToken = {
 /**
  * 确保有可用的练习 Token。
  *
- * 正式环境还没有「平台登录 → 练习 Token」的交换端点（组长待定），
- * 因此这里只做两件事：
- * 1. Mock 模式：直接用演示 Token，便于本地演示与自动化测试；
- * 2. 开发环境：调 `/api/v1/dev/session` 领取演示 Token（仅 dev 后端提供）；
- * 拿不到时**不伪造 Token**，抛出可读错误，由页面提示「练习服务尚未接入登录」。
- *
+ * 已登录时直接使用本站 JWT。只有本地开发的无登录场景才领取演示凭证。
  * @param {{identity?: object, force?: boolean, baseUrl?: string}} options
  * @returns {Promise<string>}
  */
@@ -83,14 +78,17 @@ export async function ensurePracticeToken({ identity, force = false, baseUrl = '
     return MOCK_TOKEN
   }
 
-  if (!force) {
+  const session = authStorage.getToken()
+  if (session) return session
+
+  if (import.meta.env.DEV && !force) {
     const existing = practiceToken.get(identity)
     if (existing) return existing
   }
 
   if (!import.meta.env.DEV) {
     throw Object.assign(
-      new Error('练习服务尚未接入登录，请联系管理员为该账号开通练习权限'),
+      new Error('请先登录后再开始练习或考试'),
       { code: 'PRACTICE_TOKEN_UNAVAILABLE', status: 0, __normalized: true },
     )
   }

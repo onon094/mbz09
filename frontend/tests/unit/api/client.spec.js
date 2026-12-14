@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { healthApi } from '@/api'
+import { ensurePracticeToken, healthApi, practiceToken } from '@/api'
 import { authStorage } from '@/api/authStorage'
 import { createClient } from '@/api/client'
 import { API_MODE, isMockedKey } from '@/mocks'
@@ -52,6 +52,21 @@ describe('401 分支：本站登出与平台会话必须分开处理', () => {
   afterEach(() => {
     authStorage.clearToken()
     vi.restoreAllMocks()
+  })
+
+  it('云端练习优先使用本站 JWT，不领取开发会话', async () => {
+    const identity = { userId: 'cloud-test' }
+    authStorage.setToken('current-session')
+    practiceToken.set('old-dev-session', identity)
+    const fetch = vi.spyOn(window, 'fetch')
+    try {
+      const mocks = await import('@/mocks')
+      vi.spyOn(mocks, 'isMockEnabled').mockReturnValue(false)
+      await expect(ensurePracticeToken({ identity })).resolves.toBe('current-session')
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      practiceToken.clear(identity)
+    }
   })
 
   it('本站 401 且有 token：清凭证并广播登出', async () => {

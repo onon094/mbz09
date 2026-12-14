@@ -1,0 +1,56 @@
+# start.sh 将项目根目录指定为 project-directory，所有路径相对根目录。
+services:
+  api:
+    build:
+      context: .
+      dockerfile: deploy/cloud.Dockerfile
+      target: backend
+    user: "${MBZ_UID:-1000}:${MBZ_GID:-1000}"
+    env_file: ${MBZ_ENV_FILE:-.env}
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      DATABASE_ECHO: "false"
+      API_PREFIX: /api/v1
+      HOME: /tmp
+    volumes:
+      - ./data:/app/data
+      - ./uploads:/app/uploads
+      - ./docs:/app/docs
+      - ./contexts/sales_assistant/data:/app/contexts/sales_assistant/data
+    restart: unless-stopped
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=6).close()"]
+      interval: 10s
+      timeout: 8s
+      retries: 6
+      start_period: 20s
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/cloud.Dockerfile
+      target: web
+      args:
+        ADMIN_URL: "${MBZ_ADMIN_URL:-http://8.160.121.163:5180/}"
+    volumes:
+      - type: bind
+        source: ./frontend/admin(1)/admin/dist
+        target: /srv/admin
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "${MBZ_WEB_PORT:-5173}:80"
+      - "${MBZ_ADMIN_PORT:-5180}:5180"
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ | grep -q '<script' && wget -qO- http://127.0.0.1:5180/ | grep -q '<script' && wget -qO- http://127.0.0.1/api/v1/health/ready >/dev/null && wget -qO- http://127.0.0.1:5180/api/v1/health/ready >/dev/null"]
+      interval: 10s
+      timeout: 8s
+      retries: 5
