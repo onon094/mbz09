@@ -135,7 +135,7 @@ git status --short
 只显式加入本次部署相关文件：
 
 ```powershell
-git add .dockerignore docker-compose.prod.yml deploy/api.Dockerfile deploy/frontend.Dockerfile deploy/nginx.prod.conf Dockerfile docs/deployment.md "docs/部署指南-阿里云ECS-4核8G.md"
+git add .dockerignore docker-compose.prod.yml deploy/api.Dockerfile deploy/frontend.Dockerfile deploy/nginx.prod.conf deploy/ci-deploy.sh Dockerfile .workflow/MasterPipeline.yml docs/deployment.md "docs/部署指南-阿里云ECS-4核8G.md"
 git diff --cached --stat
 git commit -m "chore(deploy): 增加阿里云 Docker 生产部署配置"
 git push origin master
@@ -264,7 +264,7 @@ mkdir -p /etc/docker
 
 cat > /etc/docker/daemon.json <<'EOF'
 {
-  "registry-mirrors": ["https://xxxxxxxx.mirror.aliyuncs.com"],
+  "registry-mirrors": ["https://jx8ait66.mirror.aliyuncs.com"],
   "log-driver": "json-file",
   "log-opts": {
     "max-size": "50m",
@@ -403,7 +403,10 @@ ls docker-compose.prod.yml deploy/api.Dockerfile deploy/frontend.Dockerfile depl
 
 ```bash
 openssl rand -hex 32
+cd31197d3ffc23262b0c63f94c2efde30383ceb0a18212e6f0a422e635eef505
+
 openssl rand -hex 12
+f2b643726ac83d0d9d620f24
 ```
 
 - 第一个 64 位字符串用于 `JWT_SECRET_KEY`。
@@ -411,7 +414,10 @@ openssl rand -hex 12
 
 ```text
 MbzRoot_2026_<粘贴hex>!
+MbzRoot_2026_f2b643726ac83d0d9d620f24!
+
 MbzApp_2026_<另一次hex>!
+MbzApp_2026_85c40976013a6e630dc3a6d3!
 ```
 
 **密码只使用大小写字母、数字、下划线、`!`**，不要用 `$`、`#`（Compose 会当作变量/注释），不要用 `@ : / ? %`（数据库 URL 需要转义）。
@@ -423,8 +429,8 @@ cd /opt/mbz/app
 
 cat > .env <<'EOF'
 # ===== Docker Compose / MySQL 首次初始化（必须与下面的应用配置一致） =====
-MYSQL_ROOT_PASSWORD=CHANGE_ME_ROOT_PASSWORD
-MYSQL_APP_PASSWORD=CHANGE_ME_APP_PASSWORD
+MYSQL_ROOT_PASSWORD=MbzRoot_2026_f2b643726ac83d0d9d620f24!
+MYSQL_APP_PASSWORD=MbzApp_2026_85c40976013a6e630dc3a6d3!
 
 # ===== 基础 =====
 APP_NAME=mabangzhi-ai-platform
@@ -441,9 +447,9 @@ APP_TIMEZONE=Asia/Shanghai
 # mysql+asyncmy://mbz_app:<密码>@mysql:3306/mbz?charset=utf8mb4
 
 # ===== 大模型 =====
-LLM_API_KEY=CHANGE_ME_LLM_KEY
+LLM_API_KEY=sk-dd35d698d1da4ab58b46199b0934e08b
 LLM_BASE_URL=https://api.deepseek.com
-LLM_MODEL=deepseek-chat
+LLM_MODEL=deepseek-flash
 LLM_TEMPERATURE=0.7
 LLM_TIMEOUT=60
 LLM_MAX_RETRIES=2
@@ -464,10 +470,10 @@ MEMORY_TTL=1800
 MEMORY_MAX_SESSIONS=10000
 
 # ===== 认证 =====
-JWT_SECRET_KEY=CHANGE_ME_JWT_SECRET
+JWT_SECRET_KEY=cd31197d3ffc23262b0c63f94c2efde30383ceb0a18212e6f0a422e635eef505
 JWT_ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=60
-CORS_ALLOWED_ORIGINS=["http://47.100.1.2"]
+CORS_ALLOWED_ORIGINS=["http://8.163.80.242"]
 
 # ===== 日志 / HTTP =====
 LOG_LEVEL=INFO
@@ -486,9 +492,9 @@ COURSE_API_BASE_URL=
 COURSE_API_TIMEOUT=10
 
 # ===== Embedding / Rerank（本次不启用） =====
-EMBEDDING_API_KEY=
-EMBEDDING_BASE_URL=
-EMBEDDING_MODEL=
+EMBEDDING_API_KEY=sk-ws-H.XHLEMIX.65sr.MEQCIFMxgcUWiyjvni9Z9yomQbcxlrt6L6QGwKnEjpFW6DVyAiAPpEMhZ2rrWVy3u70tol7WaVh2xfRf2J4GPU2S1NO4Eg
+EMBEDDING_BASE_URL=https://maas.qianwenaiapi.com/compatible-mode/v1
+EMBEDDING_MODEL=text-embedding-v4
 EMBEDDING_DIM=1024
 EMBEDDING_TIMEOUT=30
 RERANK_API_KEY=
@@ -630,6 +636,8 @@ dc run --rm -it api python -m scripts.seed_rbac --username admin
 ```
 
 按提示输入管理员密码（至少 12 位，输入时不显示）。这个密码不是 MySQL 密码，是登录后台用的密码。
+
+密码：12个8
 
 > 如果提示 `the input device is not a TTY`：确认你是在 SSH 交互终端里执行，并带上 `-it`。
 
@@ -1221,6 +1229,7 @@ docker compose -f /opt/mbz/app/docker-compose.prod.yml ps
 - [ ] 不把 `.env`、备份、证书放进镜像或网站目录。
 - [ ] 定期更新系统和镜像，更新前先备份、先打快照。
 - [ ] 只有 root 能操作 Docker（docker 组等同于 root 权限）。
+- [ ] 如果启用 Gitee Go 自动部署：master 已开分支保护，只有合并后的提交才能触发部署。
 
 ### 依赖风险提醒
 
@@ -1228,7 +1237,220 @@ docker compose -f /opt/mbz/app/docker-compose.prod.yml ps
 
 ---
 
-## 15. 常用命令速查
+## 15. Gitee Go CI/CD 自动部署（可选，推荐）
+
+> 目标：向 `master` 推送代码后，Gitee Go 自动在 ECS 上执行：**备份数据库 → 构建镜像 → 数据库迁移 → 启动容器 → 健康检查**。
+> 前置：第 9 章手工部署已经验收通过；你有 Gitee 仓库管理员权限；Gitee 账号已绑定手机号。
+> 说明：本方案把 ECS 注册为 Gitee Go 的“主机组”，构建和部署都在 ECS 上执行，不使用 Gitee 云端的 Python/Node 构建机，也不需要把镜像推到外部仓库。
+> 前提：服务器上的代码必须是用 `git clone` 得到的仓库（第 6.2 节），不能是 ZIP 解压目录；否则流水线无法 `git pull`。
+
+### 15.1 它做什么、不做什么
+
+- 流水线文件：[.workflow/MasterPipeline.yml](<.workflow/MasterPipeline.yml>)
+- 部署脚本：[deploy/ci-deploy.sh](<deploy/ci-deploy.sh>)
+
+它做：
+
+- 监听 `master` 的 push（包括 PR 合并后的 push）；
+- 在 ECS 上 `git pull --ff-only`；
+- 执行 `deploy/ci-deploy.sh`：备份、构建、迁移、`up -d`、健康检查；
+- 任一步失败，Gitee Go 将流水线标记为失败，并保留日志。
+
+它不做：
+
+- 不自动跑单元测试（master 当前测试基线未作为上线门禁，见 15.8）；
+- 不自动回滚代码或数据库；
+- 不管理域名、证书、安全组；
+- 不替代备份和恢复演练。
+
+### 15.2 先把 CI/CD 文件提交到 master
+
+这两个文件是新增的，需要再提交一次：
+
+```powershell
+cd "F:\Learning by wolin\pro-dev\mbz-dev-0923"
+git add .workflow/MasterPipeline.yml deploy/ci-deploy.sh "docs/部署指南-阿里云ECS-4核8G.md"
+git commit -m "ci: add Gitee Go master deploy pipeline"
+git push origin master
+```
+
+如果你是从头开始部署，第 3 章的 `git add` 命令已经包含这两个文件，不需要重复提交。
+
+> 推送后流水线还不会运行，因为 Gitee Go 里还没有创建流水线；下一步先配置主机组。
+
+### 15.3 开通 Gitee Go 并创建主机组
+
+1. 用浏览器登录 Gitee，确认账号已绑定手机号（Gitee Go 开通要求）。
+2. 打开仓库 `reki_z_z/mbz_0923` → 顶部 **服务** → **Gitee Go** → **开通**。
+3. 进入 Gitee Go → **管理** → **主机管理** → **新建主机组**：
+   - 主机组名称：`mbz-ecs`
+   - 主机组标识：`mbz-ecs`
+   - 类型：**公网主机**
+   - 作用域/关联仓库：选择 `reki_z_z/mbz_0923`
+   - 保存。
+4. 在主机组里点 **添加主机** → 选择 **命令添加**，复制页面生成的安装命令。
+5. SSH 登录 ECS（用 root），粘贴并执行这条命令。它会安装 Gitee Go 的 agent，agent 主动连接 Gitee，**不需要给 Gitee 开放 22 端口**，也不需要改安全组入方向。
+6. 等 Gitee 页面显示主机 **在线**，并在服务器确认：
+
+```bash
+ps -ef | grep -i gitee | grep -v grep
+```
+
+> 安装命令一定用 **root** 执行。`MasterPipeline.yml` 里会检查 `id -u`，如果不是 root 会直接报错退出。
+>
+> 如果 Gitee 自动生成了别的主机组标识，请把 `.workflow/MasterPipeline.yml` 里的 `hostGroupID: mbz-ecs` 改成实际标识，提交并推送。
+
+### 15.4 创建流水线
+
+1. 仓库 → **服务** → **Gitee Go** → **流水线** → **新建流水线**。
+2. 选择仓库 `reki_z_z/mbz_0923`，分支选 `master`。
+3. 选择 **YAML / 代码库已有配置文件**，文件选 `.workflow/MasterPipeline.yml`。
+4. 流水线名称填 `mbz-master-deploy`（与 YAML 里的 `name` 一致），保存并启用。
+5. 触发方式确认是 **Push**，分支为 `master`；不要开启定时触发。
+
+> 如果界面只能“新建模板流水线”，先随便创建一个，再在流水线设置里切换为“YAML 模式”并选择本文件；不同版本 Gitee Go 控制台措辞可能略有差异。
+
+### 15.5 第一次运行
+
+在 Gitee Go 流水线页面点 **运行**。
+
+如果页面没有“运行”按钮，在**本地 Windows** 推一个空提交触发（不要在服务器上推，服务器用的是只读部署公钥）：
+
+```powershell
+cd "F:\Learning by wolin\pro-dev\mbz-dev-0923"
+git commit --allow-empty -m "chore(ci): trigger deploy"
+git push origin master
+```
+
+流水线日志中应依次看到：
+
+```text
+流水线开始，当前提交: xxxxxxx
+准备部署提交: xxxxxxx
+[1/5] 备份数据库
+backup ok: mbz_....sql.gz
+[2/5] 构建镜像
+[3/5] 执行数据库迁移
+[4/5] 启动/重建容器
+[5/5] 健康检查
+部署成功: xxxxxxx
+```
+
+运行结束后在服务器复核：
+
+```bash
+cd /opt/mbz/app
+dc ps
+curl -s http://127.0.0.1/api/v1/health
+curl -s http://127.0.0.1/api/v1/health/ready
+```
+
+再从你自己电脑的浏览器打开 `http://你的公网IP/`，确认页面正常。
+
+### 15.6 以后每次上线
+
+正常流程：
+
+1. 在 `develop` 或功能分支开发；
+2. 发起 PR，合并到 `master`；
+3. 合并产生 push，Gitee Go 自动部署；
+4. 打开 Gitee Go 看流水线是否绿色；
+5. 在服务器执行 `dc ps` 和健康检查。
+
+注意：
+
+- 不要同时手工执行 `/opt/mbz/update.sh` 和 Gitee Go 部署。`ci-deploy.sh` 有 `flock` 锁，但 `update.sh` 没有；同时跑可能互相覆盖。
+- 连续快速推送两次，第二次流水线可能因“已有部署在运行”失败；等第一次完成后在 Gitee Go 里点“重新运行”。
+- 服务器上的 Git 仓库必须保持干净。不要直接在服务器改 `docker-compose.prod.yml`、`deploy/*` 等被跟踪文件；改完提交到 Git，让流水线拉取。
+- `.env` 是 Git 忽略文件，流水线不会覆盖它。
+
+### 15.7 失败时怎么处理
+
+**构建失败（`docker compose build` 报错）**
+
+旧容器通常还在运行。先看 Gitee Go 日志，修代码后重新推送；不要在生产服务器上直接改代码。
+
+**迁移失败**
+
+`ci-deploy.sh` 会在迁移失败后退出，不会执行 `up -d`。先看日志：
+
+```bash
+cd /opt/mbz/app
+dc logs --tail=100 api
+dc ps
+```
+
+如果数据库结构已经被部分修改，按第 10.4 节用部署前备份恢复，再排查迁移。
+
+**启动后健康检查失败**
+
+新容器可能已经替换旧容器。先看：
+
+```bash
+dc ps
+dc logs --tail=100 api
+curl -s http://127.0.0.1/api/v1/health/ready
+```
+
+需要回滚代码时：
+
+```bash
+cd /opt/mbz/app
+git log --oneline -10
+git checkout <之前正常的提交号>
+
+dc build
+dc run --rm api python -m shared.infrastructure.db.init_db
+dc up -d
+curl -s http://127.0.0.1/api/v1/health/ready
+```
+
+回到 master：
+
+```bash
+git checkout master
+git pull --ff-only
+dc build
+dc up -d
+```
+
+> Gitee Go 不会自动回滚。数据库迁移的回滚同样要依赖备份，不要假设代码回滚后数据库自动恢复。
+
+**流水线提示“已有部署在运行”**
+
+说明上一次部署还没结束，或锁文件被占用。等几分钟后重新运行；不要手工删除 `/var/lock/mbz-deploy.lock`，除非确认没有部署进程。
+
+### 15.8 关于单元测试（暂不作为门禁）
+
+当前流水线的“CI 门禁”是：
+
+- 镜像能构建；
+- 迁移能执行；
+- 容器能启动；
+- `/api/v1/health/ready` 返回 `ready`。
+
+**没有**把 `pytest` 加进流水线，原因是 master 当前测试基线、依赖和覆盖率还没有整理到可作为上线门禁的程度。等组长确认测试全绿后，可以在 `ci-deploy.sh` 的构建之后、迁移之前加一个测试步骤，例如：
+
+```bash
+docker compose -f "$COMPOSE_FILE" run --rm api \
+  sh -c "pip install -q pytest==8.3.3 pytest-asyncio==0.24.0 && python -m pytest tests/unit -q"
+```
+
+这会在临时容器里装测试依赖，速度较慢；更正式的做法是单独构建测试镜像。测试没稳定前不要把它设为强制门禁，否则会阻塞正常上线。
+
+### 15.9 安全与限制
+
+- **master 必须开分支保护**：Gitee 仓库 → 管理 → 分支设置 → 保护 `master`，要求 PR/审核。否则任何能 push 的人都能触发生产部署。
+- Gitee Go 主机组的 SSH 凭据保存在 Gitee，不写进 YAML；YAML 里没有任何密码或 API Key。
+- ECS 上的 `.env` 仍然是唯一存放生产密钥的地方，权限保持 `600`。
+- 本方案按“主机组 agent 以 root 运行”设计，等同于给了 Gitee Go 在这台 ECS 上执行 root 脚本的权限；只给可信仓库使用，并给 Gitee 账号开二次验证。如果安装后 agent 不是 root，流水线会在 `id -u` 检查处失败，需要改成 root 安装/运行或自行加 `sudo`。
+- Gitee Go 免费额度/主机组规则以控制台为准；如果额度用尽，流水线会失败，手工 `update.sh` 仍可用。
+- 流水线只监听 `master`；PR 流水线没有配置。需要 PR 构建时再单独加 `.workflow/PRPipeline.yml`。
+- Gitee Go 控制台和文档可能随版本调整；如果找不到“主机管理/新建流水线”，以 Gitee Go 当前页面为准。
+
+---
+
+## 16. 常用命令速查
 
 | 目的 | 命令 |
 |---|---|
@@ -1267,6 +1489,8 @@ docker compose -f /opt/mbz/app/docker-compose.prod.yml ps
 | `deploy/api.Dockerfile` | Python 3.11 + requirements，兼容 asyncmy 0.2.9 |
 | `deploy/frontend.Dockerfile` | Node 20 构建前端 + Nginx 托管 |
 | `deploy/nginx.prod.conf` | Nginx 反向代理 `/api/`、健康检查、静态缓存 |
+| `deploy/ci-deploy.sh` | Gitee Go 自动部署脚本（备份→构建→迁移→启动→健康检查） |
+| `.workflow/MasterPipeline.yml` | Gitee Go master 自动部署流水线 |
 | `Dockerfile` | 根目录镜像同步改为 Python 3.11 |
 | `docs/deployment.md` | 增加本手册入口 |
 | `docs/部署指南-阿里云ECS-4核8G.md` | 本手册 |
