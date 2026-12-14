@@ -1,0 +1,4 @@
+services:
+  api:
+    environment:
+      DATABASE_URL: sqlite+aiosqlite:///./data/mabangzhi.sqlite3

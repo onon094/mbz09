@@ -42,9 +42,8 @@ function buildClient() {
   const instance = axios.create({ baseURL: BASE_URL, timeout: READ_TIMEOUT })
 
   instance.interceptors.request.use((config) => {
-    // 练习接口在后端校验的是本站 JWT（get_current_user）。练习凭证只在「开始练习/考试」
-    // 出题时领取，若这里只认练习凭证，登录后直接进记录/结果页会因缺 Authorization 而 401。
-    const token = practiceToken.get(currentIdentity) || authStorage.getToken()
+    // 正式部署没有 dev/session，始终优先使用当前账号的本站 JWT。
+    const token = authStorage.getToken() || (import.meta.env.DEV && practiceToken.get(currentIdentity))
     if (token) config.headers.Authorization = `Bearer ${token}`
 
     if (config.mockKey && isMockedKey(config.mockKey)) {
