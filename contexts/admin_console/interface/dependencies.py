@@ -29,6 +29,7 @@ from ..infrastructure.question_repository import SqlQuestionReadRepository
 from ..infrastructure.rbac_repository import SqlRbacAdminRepository
 from ..infrastructure.repository import SqlLeadReadRepository, SqlPermissionRepository
 from ..infrastructure.runtime_store import STORE, RuntimeStore
+from ..infrastructure.sales_faq_http import HttpSalesFaqRebuildAdapter
 from ..infrastructure.teaching_kb_http import HttpTeachingKbAdapter
 from ..infrastructure.uow import SqlUnitOfWork
 from ..infrastructure.usage_repository import SqlTokenUsageRepository
@@ -141,10 +142,6 @@ def get_cache(request: Request):
     return request.app.state.cache
 
 
-def get_faq_publisher(config: ConfigDep) -> MarkdownFaqPublisher:
-    return MarkdownFaqPublisher(config.sales_faq_path)
-
-
 async def get_lead_writer() -> UnavailableLeadWriteAdapter:
     """线索写入适配器。
 
@@ -186,6 +183,27 @@ async def get_bearer_token(request: Request) -> str:
     if scheme.lower() != "bearer" or not token:
         raise UnauthorizedError()
     return token
+
+
+async def get_faq_publisher(
+    config: ConfigDep,
+    http: Annotated[object, Depends(get_http_client)],
+    token: Annotated[str, Depends(get_bearer_token)],
+) -> MarkdownFaqPublisher:
+    """FAQ 发布器：写 faq.md 后调用销售助手重建 sales_faq 向量库。
+
+    重建使用当前管理员请求的 Bearer token；sales 接口只校验登录，
+    管理员的 admin:faq:write 权限由后台本接口的 granted 依赖保证。
+    """
+    return MarkdownFaqPublisher(
+        config.sales_faq_path,
+        vector_rebuild=HttpSalesFaqRebuildAdapter(
+            http,
+            base_url=config.sales_base_url,
+            token=token,
+            timeout_s=config.rebuild_timeout_s,
+        ),
+    )
 
 
 # ---------------------------------------------------------------- 课件与知识库
