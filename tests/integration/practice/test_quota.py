@@ -3,11 +3,12 @@
 import asyncio
 from dataclasses import replace
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import update
 
 from shared.common.util.data import utc_now
-from shared.infrastructure.db.models import PracticeSession
+from shared.infrastructure.db.models import PracticeQuotaReset, PracticeSession
 
 
 async def _create(env, payload):
@@ -53,3 +54,25 @@ async def test_concurrent_creation_cannot_exceed_quota(env, practice_payload):
     )
     statuses = sorted([first.status_code, second.status_code])
     assert statuses == [201, 429], (first.text, second.text)
+
+
+async def test_quota_reset_keeps_history_and_allows_new_session(env, practice_payload):
+    assert (await _create(env, practice_payload())).status_code == 201
+    assert (await _create(env, practice_payload())).status_code == 201
+    assert (await _create(env, practice_payload())).status_code == 429
+
+    reset_at = utc_now()
+    async with env.session_factory() as session, session.begin():
+        session.add(
+            PracticeQuotaReset(
+                student_id="00000000-0000-4000-8000-000000000001",
+                session_type="practice",
+                quota_date=reset_at.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat(),
+                reset_at=reset_at,
+            )
+        )
+
+    assert (await _create(env, practice_payload())).status_code == 201
+    assert (await _create(env, practice_payload())).status_code == 201
+    next_attempt = await _create(env, practice_payload())
+    assert next_attempt.status_code == 429

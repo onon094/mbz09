@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from sqlalchemy import func, select
 
 from api.main import create_app
 from contexts.admin_console.application.authorize import PERM_QUESTION_READ
+from shared.common.util.data import utc_now
 from shared.infrastructure.config.settings import Settings
 from shared.infrastructure.db import Base, transaction
 from shared.infrastructure.db.models import (
+    OperationLog,
     PracticeQuestion,
+    PracticeQuotaReset,
     PracticeSession,
     SysRole,
     SysRolePermission,
@@ -176,3 +181,127 @@ async def test_question_list_keeps_type_filter(client, headers):
 async def test_question_list_requires_authentication(client):
     response = await client.get("/api/v1/admin/questions")
     assert response.status_code == 401
+
+
+async def _seed_quota_student(app) -> str:
+    """种一个今天已有练习、考试各一次的新学员，避免与题目夹具互相影响。"""
+    async with app.state.session_factory() as db, transaction(db):
+        student = SysUser(username="quota-reset-student", display_name="限额测试学员")
+        db.add(student)
+        await db.flush()
+        for session_type in ("practice", "chapter_exam"):
+            db.add(
+                PracticeSession(
+                    student_id=student.user_id,
+                    course_id=f"course-{session_type}",
+                    course_title=f"{session_type} 课程",
+                    video_ids=["video-1"],
+                    session_type=session_type,
+                    status="in_progress",
+                    started_at=utc_now(),
+                    full_score=10.0,
+                )
+            )
+        return student.user_id
+
+
+async def test_reset_today_quota_clears_count_but_keeps_sessions(client, headers, app):
+    student_id = await _seed_quota_student(app)
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+
+    async with app.state.session_factory() as db:
+        sessions_before = await db.scalar(
+            select(func.count())
+            .select_from(PracticeSession)
+            .where(PracticeSession.student_id == student_id)
+        )
+
+    for session_type in ("practice", "chapter_exam"):
+        response = await client.post(
+            f"/api/v1/admin/students/{student_id}/practice-quota/reset",
+            headers=headers,
+            json={"session_type": session_type},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["student_id"] == student_id
+        assert body["session_type"] == session_type
+        assert body["quota_date"] == today
+        assert body["used_before"] == 1
+        assert body["reset_at"].endswith("Z")
+
+    async with app.state.session_factory() as db:
+        sessions_after = await db.scalar(
+            select(func.count())
+            .select_from(PracticeSession)
+            .where(PracticeSession.student_id == student_id)
+        )
+        reset_types = set(
+            (
+                await db.scalars(
+                    select(PracticeQuotaReset.session_type).where(
+                        PracticeQuotaReset.student_id == student_id
+                    )
+                )
+            ).all()
+        )
+        audits = (
+            await db.scalars(
+                select(OperationLog).where(OperationLog.action == "practice.quota.reset")
+            )
+        ).all()
+    assert sessions_after == sessions_before == 2
+    assert reset_types == {"practice", "chapter_exam"}
+    assert len(audits) == 2
+    assert {audit.target_id for audit in audits} == {student_id}
+    assert all(audit.target_type == "sys_user" for audit in audits)
+    assert all(audit.before["used_before"] == 1 for audit in audits)
+
+
+async def test_reset_quota_rejects_unknown_student_and_invalid_type(client, headers):
+    unknown = await client.post(
+        "/api/v1/admin/students/missing-student/practice-quota/reset",
+        headers=headers,
+        json={"session_type": "practice"},
+    )
+    assert unknown.status_code == 404
+
+    invalid = await client.post(
+        "/api/v1/admin/students/missing-student/practice-quota/reset",
+        headers=headers,
+        json={"session_type": "quiz"},
+    )
+    assert invalid.status_code == 422
+
+
+async def test_second_reset_only_counts_sessions_after_previous_reset(client, headers, app):
+    student_id = await _seed_quota_student(app)
+    first = await client.post(
+        f"/api/v1/admin/students/{student_id}/practice-quota/reset",
+        headers=headers,
+        json={"session_type": "practice"},
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["used_before"] == 1
+
+    async with app.state.session_factory() as db, transaction(db):
+        db.add(
+            PracticeSession(
+                student_id=student_id,
+                course_id="course-practice-2",
+                course_title="再次练习",
+                video_ids=["video-1"],
+                session_type="practice",
+                status="in_progress",
+                started_at=utc_now(),
+                full_score=10.0,
+            )
+        )
+
+    second = await client.post(
+        f"/api/v1/admin/students/{student_id}/practice-quota/reset",
+        headers=headers,
+        json={"session_type": "practice"},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["used_before"] == 1

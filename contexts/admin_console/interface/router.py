@@ -58,6 +58,7 @@ from ..application import (
     RebuildFaq,
     RebuildKnowledgeBase,
     ReplaceRolePermissions,
+    ResetPracticeQuota,
     ResetUserPassword,
     TokenUsage,
     TriggerIndexing,
@@ -85,6 +86,7 @@ from .dependencies import (
     LeadWriterDep,
     OperatorDep,
     PermissionsDep,
+    PracticeQuotaResetRepoDep,
     PracticeRepoDep,
     QuestionRepoDep,
     RbacRepoDep,
@@ -144,6 +146,8 @@ from .schemas import (
     PermissionItemOut,
     PermissionNodeOut,
     PermissionUpdateRequest,
+    PracticeQuotaResetOut,
+    PracticeQuotaResetRequest,
     PracticeSessionItemOut,
     QuestionItemOut,
     ReplacePermissionsRequest,
@@ -299,6 +303,41 @@ async def list_questions(
     except AdminError as exc:
         raise translate(exc) from exc
     return page_payload(result, to_question_item)
+
+
+@router.post(
+    "/students/{student_id}/practice-quota/reset",
+    response_model=PracticeQuotaResetOut,
+    summary="重置学员今日练习/考试已用次数（保留历史记录）",
+)
+async def reset_practice_quota(
+    student_id: str,
+    payload: PracticeQuotaResetRequest,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: PracticeQuotaResetRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    """把某学员今日指定类型的已用次数清零，不删除历史题目和作答。"""
+    try:
+        result = await ResetPracticeQuota(repo, audit).execute(
+            granted=granted,
+            student_id=student_id,
+            session_type=payload.session_type,
+            operator_id=operator_id,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return PracticeQuotaResetOut(
+        student_id=result.student_id,
+        session_type=result.session_type,
+        quota_date=result.quota_date,
+        reset_at=result.reset_at,
+        used_before=result.used_before,
+    ).model_dump()
 
 
 @router.get(
