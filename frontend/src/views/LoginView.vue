@@ -25,7 +25,9 @@ const mockRoles = [ROLE.STUDENT, ROLE.TEACHER, ROLE.SALES, ROLE.ADMIN]
 function landingRoute() {
   const redirect = route.query.redirect
   if (typeof redirect === 'string' && redirect.startsWith('/')) return redirect
-  return auth.isBackoffice ? { name: 'admin-dashboard' } : { name: 'home' }
+  // 后台业务页已迁到 5180 独立应用；主站登录成功后统一回个人主页。
+  // 不能再跳已删除的 admin-dashboard，否则 token 已保存但页面停在登录页。
+  return { name: 'home' }
 }
 
 async function submit() {
@@ -37,18 +39,26 @@ async function submit() {
 
   try {
     await auth.login({ mobile: mobile.value.trim(), password: password.value })
-    password.value = ''
-    router.replace(landingRoute())
   } catch (error) {
     // 平台业务错误（如「该用户不存在！」「密码不正确」）直接展示原文，不做二次改写。
     formError.value = error?.message || '登录失败，请稍后重试'
+    return
+  }
+
+  password.value = ''
+  try {
+    await router.replace(landingRoute())
+  } catch (error) {
+    // 登录已经成功，跳转异常不能被误报成账号或密码错误。
+    formError.value = '登录成功，但页面跳转失败，请刷新页面重试'
+    console.error('[login] navigate after login failed', error)
   }
 }
 
 /** 仅 mock 模式可用：跳过网络，直接进入某个演示身份。 */
 function quickLogin(role) {
   auth.applyMockLogin(role)
-  router.replace(auth.isBackoffice ? { name: 'admin-dashboard' } : { name: 'home' })
+  router.replace({ name: 'home' })
 }
 </script>
 
