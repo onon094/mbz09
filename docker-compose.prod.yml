@@ -39,7 +39,7 @@ services:
       context: .
       dockerfile: deploy/api.Dockerfile
       args:
-        PIP_INDEX_URL: https://mirrors.aliyun.com/pypi/simple/
+        PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
     container_name: mbz-api
     restart: unless-stopped
     env_file:
