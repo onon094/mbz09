@@ -15,9 +15,13 @@ ARG PIP_INDEX_URL=https://pypi.org/simple
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt -i "$PIP_INDEX_URL"
 
+# 智能助教知识库检索需要 pymilvus + milvus-lite；不安装会导致有课件时问答 502。
+COPY requirements-vector.txt .
+RUN pip install --no-cache-dir -r requirements-vector.txt -i "$PIP_INDEX_URL"
+
 COPY . .
 
-RUN useradd -m -u 10001 appuser && chown -R appuser:appuser /app
+RUN mkdir -p /app/data && useradd -m -u 10001 appuser && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8000

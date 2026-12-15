@@ -50,6 +50,9 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+    volumes:
+      # 智能助教 Milvus Lite 向量库（MILVUS_URI=./data/vector.db）必须跨容器重建保留。
+      - api_data:/app/data
     expose:
       - "8000"
     healthcheck:
@@ -85,6 +88,7 @@ services:
 
 volumes:
   mysql_data:
+  api_data:
 
 networks:
   mbz_net:

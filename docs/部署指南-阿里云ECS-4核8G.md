@@ -481,7 +481,7 @@ LOG_FORMAT=text
 HTTP_TIMEOUT=10
 HTTP_MAX_RETRIES=2
 
-# ===== 向量库（本次不启用） =====
+# ===== 向量库（智能助教知识库） =====
 MILVUS_URI=./data/vector.db
 MILVUS_TOKEN=
 MILVUS_TIMEOUT=10
@@ -505,7 +505,7 @@ TA_KB_ENDPOINTS_ENABLED=true
 SALES_FAQ_PATH=contexts/sales_assistant/data/faq.md
 TA_MIN_SEMANTIC_SIM=0.45
 
-# ===== Embedding / Rerank（本次不启用） =====
+# ===== Embedding / Rerank（智能助教知识库） =====
 EMBEDDING_API_KEY=CHANGE_ME_EMBEDDING_KEY
 EMBEDDING_BASE_URL=https://maas.qianwenaiapi.com/compatible-mode/v1
 EMBEDDING_MODEL=text-embedding-v4
@@ -693,6 +693,53 @@ curl -s http://127.0.0.1/api/v1/health/ready
 {"status":"ok","app":"mabangzhi-ai-platform","version":"0.1.0","env":"prod"}
 {"status":"ready","checks":{"db":"ok","redis":"disabled"}}
 ```
+
+### 8.8 首次启用智能助教知识库
+
+生产 API 镜像已安装 `requirements-vector.txt`，`docker-compose.prod.yml` 会把
+`/app/data` 挂到 `api_data` 卷，Milvus Lite 向量数据不会随 API 容器重建丢失。
+
+首次使用前，确认 `/opt/mbz/app/.env` 至少有：
+
+```dotenv
+TA_DOCS_ROOT=docs
+MILVUS_URI=./data/vector.db
+EMBEDDING_API_KEY=你的 Embedding Key
+EMBEDDING_BASE_URL=https://maas.qianwenaiapi.com/compatible-mode/v1
+EMBEDDING_MODEL=text-embedding-v4
+EMBEDDING_DIM=1024
+LLM_API_KEY=你的大模型 Key
+LLM_BASE_URL=https://api.deepseek.com
+LLM_MODEL=deepseek-flash
+```
+
+改过 `.env` 后先让 API 读取新配置：
+
+```bash
+dc up -d --force-recreate api
+```
+
+然后一次性把 `docs/知识库` 下的 Markdown 灌入向量库（会产生 Embedding 调用费用）：
+
+```bash
+dc exec -T api python -m scripts.build_teaching_kb
+```
+
+可选先只处理一篇确认链路：
+
+```bash
+dc exec -T api python -m scripts.build_teaching_kb --limit 1
+```
+
+执行后检查元数据：
+
+```bash
+dc exec -T mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" mbz -e "SELECT status, COUNT(*) AS documents, SUM(chunk_count) AS chunks FROM knowledge_document GROUP BY status;"'
+```
+
+知识库文档元数据保存在 MySQL 的 `knowledge_document`，向量保存在 `api_data` 卷。
+重建 API 容器不会丢；只有 `docker compose down -v` 或删除该卷才会丢，丢失后重新执行
+`scripts.build_teaching_kb` 即可继续使用智能助教。
 
 ---
 
@@ -1588,7 +1635,7 @@ tzdata==2024.2
 
 - 不要漏掉 `asyncmy`：Settings 使用 `mysql+asyncmy://`，缺了它 API 启动或连库会失败。
 - `torch`、`transformers`、`sentence-transformers`、`langchain`、`pandas`、`tiktoken` 等当前合并代码没有在启动路径使用，不要为了“全装上”放进生产镜像；会让镜像达到数 GB、构建很慢甚至失败。
-- 向量功能需要的 `pymilvus/milvus-lite` 仍在 `requirements-vector.txt`，是可选依赖；启用前还要给 `/app/data` 做持久化卷，不能只改依赖。
+- 智能助教知识库需要的 `pymilvus/milvus-lite` 在 `requirements-vector.txt`；生产 API 镜像会安装它，`docker-compose.prod.yml` 会给 `/app/data` 挂 `api_data` 持久卷。不要在 `requirements.txt` 里加入 `torch`、`transformers`、`pandas` 等与生产推理无关的包；首次启用按 8.8 灌库。
 
 #### 2. 合并新增环境变量
 
@@ -1676,6 +1723,7 @@ curl -s http://127.0.0.1/api/v1/health/ready
 | 本机就绪 | `curl -s http://127.0.0.1/api/v1/health/ready` |
 | 手动备份 | `/opt/mbz/backup/backup.sh` |
 | 更新 | `/opt/mbz/update.sh` |
+| 初始化/更新助教知识库 | `dc exec -T api python -m scripts.build_teaching_kb` |
 | 进入 API | `dc exec api sh` |
 | 进入 MySQL | `dc exec mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'` |
 | 看磁盘 | `df -h` |
@@ -1725,3 +1773,4 @@ curl -s http://127.0.0.1/api/v1/health/ready
   - 只有它发布 `80:80`；
   - Nginx 使用 `resolver 127.0.0.11` 动态解析 `api`，API 容器重建后不需要手动改 Nginx。
 - `mysql_data` 卷：删除容器不会删除，只有 `docker compose down -v` 或 `docker volume rm` 才会删除。
+- `api_data` 卷：挂载到 API 容器 `/app/data`，保存智能助教 Milvus Lite 向量库；删除容器不会删除，`docker compose down -v` 才会删除。丢失后可重新执行 `scripts.build_teaching_kb` 灌库。
