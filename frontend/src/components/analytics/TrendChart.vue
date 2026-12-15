@@ -17,8 +17,6 @@ const props = defineProps({
   dates: { type: Array, default: () => [] },
   /** 兼容旧调用：只给扁平 points 时按 chapter_id 就地分组。 */
   points: { type: Array, default: () => [] },
-  /** 可选参考线（0~1），如 0.6 显示 60% 虚线；不传则不画。 */
-  threshold: { type: Number, default: null },
 })
 
 const WIDTH = 680
@@ -120,10 +118,6 @@ const yTicks = [0, 0.5, 1].map((value) => ({
   label: `${Math.round(value * 100)}%`,
 }))
 
-const thresholdY = computed(() =>
-  props.threshold === null || props.threshold === undefined ? null : yOf(props.threshold),
-)
-
 /** x 轴只标首、中、尾，避免密集日期互相压字。 */
 const xTicks = computed(() => {
   const days = props.dates?.length
@@ -176,25 +170,6 @@ function groupPoints(points) {
           text-anchor="end"
         >
           {{ tick.label }}
-        </text>
-      </g>
-
-      <!-- 可选参考线（如 60%） -->
-      <g v-if="thresholdY !== null" class="threshold-group">
-        <line
-          :x1="PAD.left"
-          :x2="WIDTH - PAD.right"
-          :y1="thresholdY"
-          :y2="thresholdY"
-          class="threshold"
-        />
-        <text
-          :x="WIDTH - PAD.right - 4"
-          :y="thresholdY - 4"
-          class="threshold-label"
-          text-anchor="end"
-        >
-          {{ Math.round(threshold * 100) }}%
         </text>
       </g>
 
@@ -280,17 +255,6 @@ svg {
   fill-opacity: 0.9;
   stroke: var(--surface);
   stroke-width: 1.5;
-}
-
-.threshold {
-  stroke: #f59e0b;
-  stroke-width: 1;
-  stroke-dasharray: 4 4;
-}
-
-.threshold-label {
-  fill: #f59e0b;
-  font-size: 10px;
 }
 
 .chart__legend {
