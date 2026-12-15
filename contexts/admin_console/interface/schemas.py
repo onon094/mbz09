@@ -221,20 +221,18 @@ class AnswerDetailOut(BaseModel):
         return iso_z(value) or ""
 
 
-class PracticeQuotaResetRequest(BaseModel):
-    """重置今日已用次数：练习或考试二选一。"""
+class PracticeQuotaResetItemOut(BaseModel):
+    """重置结果中单个限额类型的已用次数。"""
 
-    session_type: Literal["practice", "chapter_exam"] = Field(
-        description="practice=自主练习，chapter_exam=章节考试"
-    )
+    session_type: Literal["practice", "chapter_exam"]
+    used_before: int
 
 
 class PracticeQuotaResetOut(BaseModel):
     student_id: str
-    session_type: Literal["practice", "chapter_exam"]
     quota_date: str
     reset_at: datetime
-    used_before: int
+    items: list[PracticeQuotaResetItemOut]
 
     @field_serializer("reset_at")
     def _ser_time(self, value: datetime) -> str:

@@ -531,9 +531,6 @@ async def test_every_admin_endpoint_requires_auth_and_permission(env, student_he
         },
         "/api/v1/admin/faqs/{faq_id}": {"answer": "矩阵测试答案", "keywords": ""},
         "/api/v1/admin/users/{user_id}/reset-password": {"password": "Matrix@12345"},
-        "/api/v1/admin/students/{student_id}/practice-quota/reset": {
-            "session_type": "practice"
-        },
         "/api/v1/admin/roles/{role_id}": {
             "role_code": "matrix_role",
             "role_name": "矩阵角色",

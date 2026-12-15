@@ -205,6 +205,11 @@ async def _seed_quota_student(app) -> str:
         return student.user_id
 
 
+def _reset_items(body) -> dict[str, int]:
+    """把重置响应中的 items 转成「类型 → 重置前已用次数」。"""
+    return {item["session_type"]: item["used_before"] for item in body["items"]}
+
+
 async def test_reset_today_quota_clears_count_but_keeps_sessions(client, headers, app):
     student_id = await _seed_quota_student(app)
     today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
@@ -216,19 +221,16 @@ async def test_reset_today_quota_clears_count_but_keeps_sessions(client, headers
             .where(PracticeSession.student_id == student_id)
         )
 
-    for session_type in ("practice", "chapter_exam"):
-        response = await client.post(
-            f"/api/v1/admin/students/{student_id}/practice-quota/reset",
-            headers=headers,
-            json={"session_type": session_type},
-        )
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["student_id"] == student_id
-        assert body["session_type"] == session_type
-        assert body["quota_date"] == today
-        assert body["used_before"] == 1
-        assert body["reset_at"].endswith("Z")
+    response = await client.post(
+        f"/api/v1/admin/students/{student_id}/practice-quota/reset",
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["student_id"] == student_id
+    assert body["quota_date"] == today
+    assert body["reset_at"].endswith("Z")
+    assert _reset_items(body) == {"practice": 1, "chapter_exam": 1}
 
     async with app.state.session_factory() as db:
         sessions_after = await db.scalar(
@@ -252,26 +254,18 @@ async def test_reset_today_quota_clears_count_but_keeps_sessions(client, headers
         ).all()
     assert sessions_after == sessions_before == 2
     assert reset_types == {"practice", "chapter_exam"}
-    assert len(audits) == 2
+    assert len(audits) == 1
     assert {audit.target_id for audit in audits} == {student_id}
     assert all(audit.target_type == "sys_user" for audit in audits)
-    assert all(audit.before["used_before"] == 1 for audit in audits)
+    assert audits[0].before["used_before"] == {"practice": 1, "chapter_exam": 1}
 
 
-async def test_reset_quota_rejects_unknown_student_and_invalid_type(client, headers):
+async def test_reset_quota_rejects_unknown_student(client, headers):
     unknown = await client.post(
         "/api/v1/admin/students/missing-student/practice-quota/reset",
         headers=headers,
-        json={"session_type": "practice"},
     )
     assert unknown.status_code == 404
-
-    invalid = await client.post(
-        "/api/v1/admin/students/missing-student/practice-quota/reset",
-        headers=headers,
-        json={"session_type": "quiz"},
-    )
-    assert invalid.status_code == 422
 
 
 async def test_second_reset_only_counts_sessions_after_previous_reset(client, headers, app):
@@ -279,10 +273,9 @@ async def test_second_reset_only_counts_sessions_after_previous_reset(client, he
     first = await client.post(
         f"/api/v1/admin/students/{student_id}/practice-quota/reset",
         headers=headers,
-        json={"session_type": "practice"},
     )
     assert first.status_code == 200, first.text
-    assert first.json()["used_before"] == 1
+    assert _reset_items(first.json()) == {"practice": 1, "chapter_exam": 1}
 
     async with app.state.session_factory() as db, transaction(db):
         db.add(
@@ -301,7 +294,6 @@ async def test_second_reset_only_counts_sessions_after_previous_reset(client, he
     second = await client.post(
         f"/api/v1/admin/students/{student_id}/practice-quota/reset",
         headers=headers,
-        json={"session_type": "practice"},
     )
     assert second.status_code == 200, second.text
-    assert second.json()["used_before"] == 1
+    assert _reset_items(second.json()) == {"practice": 1, "chapter_exam": 0}

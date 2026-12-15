@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 
 import { questionApi } from '@/api'
 import { cleanParams, errorMessage, formatTime } from '@/utils/format'
@@ -30,7 +30,9 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const loading = ref(false)
-const resettingQuestionId = ref('')
+const resetDialogVisible = ref(false)
+const resetSaving = ref(false)
+const resetStudentId = ref('')
 
 function findOption(options, value) {
   return options.find((item) => item.value === value)
@@ -50,10 +52,6 @@ function statusTagType(value) {
 
 function sourceLabel(value) {
   return SESSION_TYPE_LABELS[value] || value || '—'
-}
-
-function resetActionLabel(row) {
-  return row.session_type === 'chapter_exam' ? '重置考试次数' : '重置练习次数'
 }
 
 async function loadList() {
@@ -92,38 +90,40 @@ function handleSizeChange(nextSize) {
   loadList()
 }
 
-async function handleResetQuota(row) {
-  if (!row.student_id || !row.session_type) {
-    ElMessage.warning('该题目缺少学员或练习类型信息，无法重置')
-    return
-  }
-  const typeLabel = sourceLabel(row.session_type)
-  const actionLabel = resetActionLabel(row)
-  try {
-    await ElMessageBox.confirm(
-      `将把学员 ${row.student_id} 今日的「${typeLabel}」已用次数清零，学员可重新发起${typeLabel}。历史题目、练习记录和作答会全部保留。`,
-      actionLabel,
-      { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消' },
-    )
-  } catch {
+function openResetDialog() {
+  const studentIds = [...new Set(rows.value.map((row) => row.student_id).filter(Boolean))]
+  resetStudentId.value = studentIds.length === 1 ? studentIds[0] : ''
+  resetDialogVisible.value = true
+}
+
+async function submitResetQuota() {
+  const studentId = resetStudentId.value.trim()
+  if (!studentId) {
+    ElMessage.warning('请输入学员 ID')
     return
   }
 
-  resettingQuestionId.value = row.question_id
+  resetSaving.value = true
   try {
-    const result = await questionApi.resetQuota(row.student_id, row.session_type)
-    if (result.used_before > 0) {
-      ElMessage.success(
-        `已重置：该学员今日${typeLabel}已用次数 ${result.used_before} 次已清零`,
-      )
+    const result = await questionApi.resetQuota(studentId)
+    const items = Array.isArray(result.items) ? result.items : []
+    const counts = Object.fromEntries(
+      items.map((item) => [item.session_type, Number(item.used_before) || 0]),
+    )
+    const summary = [
+      `自主练习 ${counts.practice ?? 0} 次`,
+      `章节考试 ${counts.chapter_exam ?? 0} 次`,
+    ].join('、')
+    if (items.some((item) => Number(item.used_before) > 0)) {
+      ElMessage.success(`已重置 ${studentId} 今日已用次数：${summary}；学员现在可以继续出题`)
     } else {
-      ElMessage.success(`该学员今日暂无已用的${typeLabel}次数，已记录重置`)
+      ElMessage.success(`该学员今日暂无已用次数（${summary}），已记录重置`)
     }
-    await loadList()
+    resetDialogVisible.value = false
   } catch (err) {
-    ElMessage.error(errorMessage(err, '重置次数失败'))
+    ElMessage.error(errorMessage(err, '重置练习次数失败'))
   } finally {
-    resettingQuestionId.value = ''
+    resetSaving.value = false
   }
 }
 
@@ -164,6 +164,10 @@ onMounted(loadList)
         </el-select>
         <el-button type="primary" @click="handleSearch">查询</el-button>
         <div class="spacer" />
+        <el-button type="warning" plain @click="openResetDialog">
+          <el-icon><RefreshLeft /></el-icon>
+          重置练习次数
+        </el-button>
         <el-button @click="loadList">
           <el-icon><Refresh /></el-icon>
           刷新
@@ -176,7 +180,7 @@ onMounted(loadList)
         <div>
           <h3 class="card-title">题目列表</h3>
           <p class="card-subtitle">
-            展开行可查看完整题干、参考答案与解析；可按学员重置当天已用次数（不删除历史数据）
+            展开行可查看完整题干、参考答案与解析；右上角可重置学员当天已用次数（不删除历史数据）
           </p>
         </div>
       </div>
@@ -237,20 +241,6 @@ onMounted(loadList)
         <el-table-column label="创建时间" min-width="175">
           <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="140" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              link
-              type="warning"
-              :disabled="!row.student_id || !row.session_type"
-              :loading="resettingQuestionId === row.question_id"
-              :title="`重置该学员今日的${sourceLabel(row.session_type)}已用次数`"
-              @click="handleResetQuota(row)"
-            >
-              {{ resetActionLabel(row) }}
-            </el-button>
-          </template>
-        </el-table-column>
       </el-table>
       <div class="pagination-row">
         <el-pagination
@@ -264,10 +254,47 @@ onMounted(loadList)
         />
       </div>
     </div>
+
+    <el-dialog
+      v-model="resetDialogVisible"
+      title="重置练习次数"
+      width="520px"
+      :close-on-click-modal="false"
+    >
+      <el-alert
+        class="reset-alert"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="重置会清零该学员今日自主练习和章节考试的已用次数，学员可继续出题；历史题目、练习记录和作答不会删除。"
+      />
+      <el-form label-width="80px" @submit.prevent>
+        <el-form-item label="学员 ID" required>
+          <el-input
+            v-model="resetStudentId"
+            placeholder="粘贴学员 ID（可在题目列表的「学员」列复制）"
+            maxlength="64"
+            clearable
+            @keyup.enter="submitResetQuota"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="hint">只影响该学员今天，可重复重置。</p>
+      <template #footer>
+        <el-button :disabled="resetSaving" @click="resetDialogVisible = false">取消</el-button>
+        <el-button type="warning" :loading="resetSaving" @click="submitResetQuota">
+          确认重置
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.reset-alert {
+  margin-bottom: 16px;
+}
+
 .expand-panel {
   padding: 4px 12px 8px;
   line-height: 1.7;

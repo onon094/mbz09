@@ -31,11 +31,8 @@ export const documentApi = {
 
 export const questionApi = {
   list: (params) => request.get('/admin/questions', { params }),
-  resetQuota: (studentId, sessionType) =>
-    request.post(
-      `/admin/students/${pathSegment(studentId)}/practice-quota/reset`,
-      { session_type: sessionType },
-    ),
+  resetQuota: (studentId) =>
+    request.post(`/admin/students/${pathSegment(studentId)}/practice-quota/reset`),
 }
 
 export const userApi = {

@@ -205,6 +205,14 @@ class PracticeSessionSummary:
 
 
 @dataclass(frozen=True)
+class PracticeQuotaResetItem:
+    """单个限额类型在重置前的已用次数。"""
+
+    session_type: str
+    used_before: int
+
+
+@dataclass(frozen=True)
 class PracticeQuotaResetResult:
     """一次「重置学员今日次数」的结果。
 
@@ -213,10 +221,9 @@ class PracticeQuotaResetResult:
     """
 
     student_id: str
-    session_type: str
     quota_date: str
     reset_at: datetime
-    used_before: int
+    items: tuple[PracticeQuotaResetItem, ...]
 
 
 @dataclass(frozen=True)
