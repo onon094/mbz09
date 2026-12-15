@@ -5,6 +5,7 @@ import { salesApi } from '@/api'
 import { ERROR_CODES } from '@/api/error'
 import { API_MODE } from '@/mocks'
 import { useAuthStore, useUiStore } from '@/stores'
+import { newUuid } from '@/utils/uuid'
 
 /**
  * 全站智能客服悬浮窗（售前咨询）。
@@ -33,14 +34,6 @@ let seq = 0
 let conversationId = ''
 
 const QUICK_QUESTIONS = ['我想学编程，学什么方向好？', '有哪些课程？', '怎么报名上课？']
-
-/** 每次开窗生成新会话 ID；crypto.randomUUID 不可用时退化为时间戳 + 随机串。 */
-function newConversationId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `conv-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
-}
 
 const welcome = computed(() => {
   const name = auth.isAuthenticated ? auth.displayName : '同学'
@@ -101,7 +94,7 @@ async function send(text) {
   const value = String(text ?? draft.value).trim()
   if (!value || sending.value) return
 
-  if (!conversationId) conversationId = newConversationId()
+  if (!conversationId) conversationId = newUuid()
 
   seq += 1
   messages.value.push({ id: seq, role: 'user', text: value })
@@ -179,7 +172,7 @@ function onEsc(event) {
 // 的对话，实测表现为「未登录打开客服，里面显示学员的记录」。
 watch(open, (value) => {
   if (value) {
-    conversationId = newConversationId()
+    conversationId = newUuid()
     seq = 1
     messages.value = [{ id: 1, role: 'assistant', text: welcome.value }]
     draft.value = ''

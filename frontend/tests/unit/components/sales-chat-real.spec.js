@@ -1,6 +1,8 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { salesApi } from '@/api'
 
 /**
  * real 模式：客服已接真实 `POST /api/v1/sales/chat`，因此
@@ -14,11 +16,17 @@ vi.mock('@/mocks', async (importOriginal) => {
 
 import SalesChatWidget from '@/components/sales/SalesChatWidget.vue'
 
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
 function mountWidget() {
   const pinia = createPinia()
   setActivePinia(pinia)
   return mount(SalesChatWidget, { global: { plugins: [pinia] } })
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('智能客服悬浮窗（real 模式）', () => {
   it('不显示演示会话标记', async () => {
@@ -42,5 +50,23 @@ describe('智能客服悬浮窗（real 模式）', () => {
     await wrapper.find('.fab').trigger('click')
 
     expect(wrapper.findAll('.quick').length).toBeGreaterThan(0)
+  })
+
+  it('HTTP 非安全上下文下仍向客服接口发送合法 UUID', async () => {
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes) => {
+        for (let index = 0; index < bytes.length; index += 1) bytes[index] = index
+        return bytes
+      },
+    })
+    const chat = vi.spyOn(salesApi, 'chat').mockResolvedValue({ reply: '好的' })
+    const wrapper = mountWidget()
+    await wrapper.find('.fab').trigger('click')
+    await wrapper.find('.quick').trigger('click')
+    await flushPromises()
+
+    expect(chat).toHaveBeenCalledTimes(1)
+    expect(chat.mock.calls[0][0].conversationId).toMatch(UUID_V4)
+    expect(chat.mock.calls[0][0].message).toBe('我想学编程，学什么方向好？')
   })
 })
