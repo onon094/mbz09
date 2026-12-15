@@ -8,6 +8,7 @@ import {
   practiceApi,
   setPracticeIdentity,
 } from '@/api'
+import { isPlatformSessionExpired } from '@/api/error'
 import CoursePicker from '@/components/practice/CoursePicker.vue'
 import ExistingSessionDialog from '@/components/practice/ExistingSessionDialog.vue'
 import KnowledgePointPicker from '@/components/practice/KnowledgePointPicker.vue'
@@ -40,8 +41,10 @@ const loading = ref(true)
 const videosLoading = ref(false)
 const creating = ref(false)
 const loadError = ref('')
+const loadNeedsPlatformLogin = ref(false)
 const error = ref('')
 const hint = ref('')
+const videosNeedPlatformLogin = ref(false)
 
 const inProgress = ref([])
 const inProgressLoading = ref(true)
@@ -93,6 +96,10 @@ const canCreate = computed(
 )
 
 const durationLabel = computed(() => formatDuration(durationSeconds.value))
+const reauthTarget = computed(() => ({
+  name: 'login',
+  query: { reauth: '1', redirect: route.fullPath },
+}))
 
 onMounted(async () => {
   setPracticeIdentity(auth.user)
@@ -116,6 +123,7 @@ async function loadInProgress() {
 async function loadCourses() {
   loading.value = true
   loadError.value = ''
+  loadNeedsPlatformLogin.value = false
   try {
     courses.value = await courseSource.myCourses()
     if (!courses.value.length) {
@@ -127,6 +135,7 @@ async function loadCourses() {
     const preset = courses.value.find((course) => course.id === queryCourseId)
     await selectCourse(preset || courses.value[0])
   } catch (err) {
+    loadNeedsPlatformLogin.value = isPlatformSessionExpired(err)
     loadError.value = err?.message || '课程加载失败，请稍后重试'
   } finally {
     loading.value = false
@@ -145,6 +154,7 @@ async function loadVideos(courseId) {
   videos.value = []
   selectedVideoIds.value = []
   hint.value = ''
+  videosNeedPlatformLogin.value = false
   error.value = ''
 
   try {
@@ -165,6 +175,7 @@ async function loadVideos(courseId) {
     autoSelectVideos()
   } catch (err) {
     if (seq !== videoRequestId) return
+    videosNeedPlatformLogin.value = isPlatformSessionExpired(err)
     hint.value = err?.message || '知识点加载失败，请稍后重试'
   } finally {
     if (seq === videoRequestId) videosLoading.value = false
@@ -311,7 +322,10 @@ function readableCreateError(err) {
 
     <p v-if="loadError" class="alert" role="alert">
       {{ loadError }}
-      <RouterLink to="/learning" class="link">去课程中心</RouterLink>
+      <RouterLink v-if="loadNeedsPlatformLogin" :to="reauthTarget" class="link">
+        重新登录
+      </RouterLink>
+      <RouterLink v-else to="/learning" class="link">去课程中心</RouterLink>
     </p>
 
     <template v-else>
@@ -332,7 +346,12 @@ function readableCreateError(err) {
         <p class="block__tip">知识点需连续选择：点击起始项和结束项即可选中整段区间。</p>
 
         <p v-if="videosLoading" class="muted">正在加载知识点…</p>
-        <p v-else-if="!videos.length" class="muted">{{ hint || '该课程暂无可用于出题的知识点' }}</p>
+        <p v-else-if="!videos.length" class="muted">
+          {{ hint || '该课程暂无可用于出题的知识点' }}
+          <RouterLink v-if="videosNeedPlatformLogin" :to="reauthTarget" class="link">
+            重新登录
+          </RouterLink>
+        </p>
         <KnowledgePointPicker
           v-else
           v-model="selectedVideoIds"
