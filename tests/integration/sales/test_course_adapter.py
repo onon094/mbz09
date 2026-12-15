@@ -9,17 +9,28 @@ from contexts.sales_assistant.infrastructure.course_adapter import (
 
 
 async def test_mock_adapter_loads_levels_and_courses():
-    """mock 适配器能从 data/mock_courses.json 读出分类和课程。"""
+    """mock 适配器能从 data/mock_courses.json 读出分类和课程（数据与真实接口同步）。"""
     adapter = MockCourseCatalogAdapter()
 
     level1 = await adapter.get_level1()
-    assert [item.id for item in level1] == ["ai", "fe", "be", "db"]
+    # 一级方向固定 4 个
+    assert {item.name for item in level1} == {"人工智能", "前端开发", "后端开发", "数据库开发"}
 
-    level2 = await adapter.get_level2("be")
-    assert [item.id for item in level2] == ["be_java"]
+    # 后端开发下有 5 个二级岗位
+    be = next(item for item in level1 if item.name == "后端开发")
+    level2 = await adapter.get_level2(be.id)
+    assert {item.name for item in level2} == {
+        "Java基础",
+        "JavaEE",
+        "框架技术",
+        "操作系统与架构设计",
+        "实战项目",
+    }
 
-    courses = await adapter.get_courses("be_java")
-    assert courses[0].name == "Java 后端工程师"
+    # 能按二级岗位读到课程
+    courses = await adapter.get_courses(level2[0].id)
+    assert courses
+    assert courses[0].name
 
 
 async def test_mock_adapter_unknown_returns_empty():
@@ -32,12 +43,12 @@ async def test_mock_adapter_unknown_returns_empty():
 async def test_mock_adapter_can_query_by_level1():
     """只传一级方向 id 时：返回该方向下所有岗位的课程。"""
     adapter = MockCourseCatalogAdapter()
-    courses = await adapter.get_courses(None, "ai")
-    assert sorted(course.name for course in courses) == [
-        "AI 产品经理班",
-        "Agent 开发实战班",
-        "大模型应用开发班",
-    ]
+    level1 = await adapter.get_level1()
+    ai = next(item for item in level1 if item.name == "人工智能")
+
+    courses = await adapter.get_courses(None, ai.id)
+    assert courses
+    assert all(course.name for course in courses)
 
 
 async def test_real_adapter_falls_back_to_tree():

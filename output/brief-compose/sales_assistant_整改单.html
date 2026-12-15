@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="docx-page-size" content="A4">
+<title>sales_assistant 模块整改单</title>
+<style>
+@page {
+  @bottom-center { content: counter(page) " / " counter(pages); font-size: 9pt; font-family: "SimSun", serif; }
+}
+body { margin: 0; }
+h1.title { font-family: "SimHei", sans-serif; font-size: 22pt; text-align: center; margin: 0 0 6pt 0; }
+p.sub { font-family: "SimSun", serif; font-size: 10.5pt; color: #666666; text-align: center; margin: 0 0 18pt 0; }
+h2 { font-family: "SimHei", sans-serif; font-size: 16pt; margin: 20pt 0 8pt 0; }
+p { font-family: "SimSun", serif; font-size: 12pt; line-height: 1.5; margin: 0 0 6pt 0; }
+li { font-family: "SimSun", serif; font-size: 12pt; line-height: 1.5; margin: 0 0 4pt 0; }
+table { border-collapse: collapse; width: 100%; margin: 0 0 10pt 0; }
+th { font-family: "SimHei", sans-serif; font-size: 11pt; border: 1px solid #999999; padding: 5pt 6pt; text-align: left; background: #eef2f7; }
+td { font-family: "SimSun", serif; font-size: 11pt; line-height: 1.4; border: 1px solid #999999; padding: 5pt 6pt; vertical-align: top; }
+td.k { width: 16%; font-family: "SimHei", sans-serif; background: #f5f7fa; }
+p.code { font-family: "Consolas", monospace; font-size: 10.5pt; }
+p.item-title { font-family: "SimHei", sans-serif; font-size: 13pt; margin: 16pt 0 4pt 0; }
+p.note { font-family: "SimSun", serif; font-size: 10.5pt; color: #666666; }
+</style>
+</head>
+<body>
+
+<h1 class="title">sales_assistant 模块整改单</h1>
+<p class="sub">码帮智 · 教育智能体平台</p>
+
+<table>
+<tr><td class="k">整改对象</td><td>contexts/sales_assistant（售前课程咨询智能体）</td></tr>
+<tr><td class="k">整改依据</td><td>《码帮智 · 教育智能体平台需求规格说明书 V1.0》、仓库 AGENTS.md 协作规约</td></tr>
+<tr><td class="k">排查日期</td><td>2026-12-15</td></tr>
+<tr><td class="k">编制人</td><td>【待填：编制人】</td></tr>
+<tr><td class="k">要求完成日期</td><td>【待填：整改完成日期】</td></tr>
+<tr><td class="k">整改项数量</td><td>共 11 项：P0 1 项、P1 3 项、P2 3 项、P3 4 项</td></tr>
+</table>
+
+<h2>一、排查结论</h2>
+<p>对照需求文档逐条核查，模块的课程分类引导（FR-001）、课程介绍（FR-002）、报名与就业咨询（FR-003）、学习咨询（FR-004）、会话记录（FR-006）以及异常降级和敏感信息脱敏均已满足要求。线索留资（FR-005）只部分满足，VIP 报到流程尚未真正对接。</p>
+<p>本次排查发现 11 个需要整改的问题。其中最需要优先处理的是 FAQ 向量重建接口没有鉴权，游客也可以调用。另有三处需要外部配合：VIP 报到接口信息需要业务提供，FAQ 重建的联动需要组长做跨模块装配，两处口径需要业务确认。</p>
+<p class="note">说明：本次为只读排查，未改动任何代码；因当前环境缺少测试框架，自动化测试未重新运行。</p>
+
+<h2>二、优先级定义</h2>
+<table>
+<tr><th style="width:14%">优先级</th><th>含义</th><th style="width:30%">处理要求</th></tr>
+<tr><td>P0</td><td>安全或合规问题，上线前必须解决</td><td>立即处理</td></tr>
+<tr><td>P1</td><td>需求验收无法通过的问题</td><td>本轮迭代内完成</td></tr>
+<tr><td>P2</td><td>影响体验或稳定性的问题</td><td>本轮迭代内完成</td></tr>
+<tr><td>P3</td><td>规范、文档类问题</td><td>提测前完成</td></tr>
+</table>
+
+<h2>三、整改项</h2>
+
+<p class="item-title">ZG-01（P0）FAQ 重建和状态查询接口没有鉴权</p>
+<table>
+<tr><td class="k">问题描述</td><td>POST /api/v1/sales/faqs/rebuild 和 GET /api/v1/sales/faqs/kb-status 没有任何权限校验。公共层对 /api/v1/sales/ 下所有路径开放匿名访问，这两个接口也被一并放行。任何游客都能触发向量重建、消耗模型额度，或查看知识库状态。</td></tr>
+<tr><td class="k">对应需求</td><td>12.2 节：游客只能使用售前咨询功能</td></tr>
+<tr><td class="k">代码位置</td><td><p class="code">contexts/sales_assistant/interface/router.py</p></td></tr>
+<tr><td class="k">整改动作</td><td>给这两个接口加上登录校验，只允许管理员调用。</td></tr>
+<tr><td class="k">验收标准</td><td>不带登录凭证调用返回 401；管理员可正常调用；补充对应测试。</td></tr>
+<tr><td class="k">负责人</td><td>sales 模块负责人</td></tr>
+</table>
+
+<p class="item-title">ZG-02（P1）VIP 报到流程没有真正对接</p>
+<table>
+<tr><td class="k">问题描述</td><td>留资后的 VIP 上报目前是一个只写日志的假实现，不会通知 VIP 系统，线索上的「是否已报到」标记始终为否。验收项 ACC-003（挂接 VIP 报到流程）目前无法通过。</td></tr>
+<tr><td class="k">对应需求</td><td>FR-005 线索留资与跟进；验收标准 ACC-003</td></tr>
+<tr><td class="k">代码位置</td><td><p class="code">contexts/sales_assistant/infrastructure/vip_reporter.py</p></td></tr>
+<tr><td class="k">整改动作</td><td>由业务提供 VIP 报到接口的地址、入参和返回格式；实现真实上报并替换假实现，同时保留「上报失败不影响线索保存」的处理。</td></tr>
+<tr><td class="k">验收标准</td><td>留资成功后 VIP 系统能收到线索，「是否已报到」为是；上报失败时为否，且线索仍然保存成功。</td></tr>
+<tr><td class="k">负责人</td><td>sales 模块负责人实现；业务方提供接口信息</td></tr>
+</table>
+
+<p class="item-title">ZG-03（P1）后台发布 FAQ 后，向量知识库不更新</p>
+<table>
+<tr><td class="k">问题描述</td><td>管理后台的「发布 FAQ」只更新 FAQ 文件，不会触发向量知识库重建；后台看到的状态也来自文件而不是向量库。对话优先使用向量检索，所以发布、修改或停用 FAQ 后，用户得到的回答可能仍是旧内容。</td></tr>
+<tr><td class="k">对应需求</td><td>FR-032：FAQ 知识库重建后即时生效</td></tr>
+<tr><td class="k">代码位置</td><td><p class="code">contexts/admin_console（发布 FAQ 的用例）</p><p class="code">contexts/sales_assistant/application/faq_kb_service.py</p></td></tr>
+<tr><td class="k">整改动作</td><td>方案一（建议）：后台「发布 FAQ」成功后，由组长在装配层调用 sales 模块已有的向量重建服务。方案二：sales 模块检测到 FAQ 文件变化后自动重建。</td></tr>
+<tr><td class="k">验收标准</td><td>在后台新增、修改或停用一条 FAQ 并发布后，下一轮对话即按新内容回答。</td></tr>
+<tr><td class="k">负责人</td><td>组长负责跨模块装配；sales 模块提供重建服务</td></tr>
+</table>
+
+<p class="item-title">ZG-04（P1）线索没有关联到会话</p>
+<table>
+<tr><td class="k">问题描述</td><td>线索表中有「会话编号」字段，但保存线索时没有写入。后台无法从一条线索追溯到产生它的那次对话。</td></tr>
+<tr><td class="k">对应需求</td><td>FR-005 线索留痕</td></tr>
+<tr><td class="k">代码位置</td><td><p class="code">contexts/sales_assistant/domain/ports.py</p><p class="code">contexts/sales_assistant/infrastructure/lead_repository.py</p></td></tr>
+<tr><td class="k">整改动作</td><td>线索对象增加会话编号，保存线索时一并写入。</td></tr>
+<tr><td class="k">验收标准</td><td>按会话编号可以查到对应的线索；补充对应测试。</td></tr>
+<tr><td class="k">负责人</td><td>sales 模块负责人</td></tr>
+</table>
+
+<p class="item-title">ZG-05（P2）选定二级分类后没有直接推荐课程</p>
+<table>
+<tr><td class="k">问题描述</td><td>需求场景要求用户选定二级分类后，立即查询该分类下的课程并生成推荐话术。目前系统只回复「可以问我有什么课」，用户需要再多问一句才能看到课程。</td></tr>
+<tr><td class="k">对应需求</td><td>场景 7.1.3 第 3 步</td></tr>
+<tr><td class="k">代码位置</td><td><p class="code">contexts/sales_assistant/application/service.py（方向引导分支）</p></td></tr>
+<tr><td class="k">整改动作</td><td>先请业务确认是否要求直接推荐；如需调整，在选定二级分类后立即查询课程并生成推荐话术。</td></tr>
+<tr><td class="k">验收标准</td><td>按业务确认后的口径验收。</td></tr>
+<tr><td class="k">负责人</td><td>sales 模块负责人实施；业务方确认口径</td></tr>
+</table>
+
+<p class="item-title">ZG-06（P2）发送纯空白消息时返回 422 错误</p>
+<table>
+<tr><td class="k">问题描述</td><td>请求校验只要求消息长度至少为 1，一个空格能够通过校验；消息清理后变成空内容，在保存会话记录时被拒绝，用户收到的是错误提示而不是友好回复。</td></tr>
+<tr><td class="k">对应需求</td><td>11.1 节：异常情况应返回友好提示</td></tr>
+<tr><td class="k">代码位置</td><td><p class="code">contexts/sales_assistant/interface/schemas.py</p><p class="code">contexts/sales_assistant/application/service.py</p></td></tr>
+<tr><td class="k">整改动作</td><td>在对话入口处判断：清理后为空的消息直接返回引导语，不保存会话记录。</td></tr>
+<tr><td class="k">验收标准</td><td>发送一个或多个空格时收到正常的引导回复，状态码为 200，且不产生会话记录。</td></tr>
+<tr><td class="k">负责人</td><td>sales 模块负责人</td></tr>
+</table>
+
+<p class="item-title">ZG-07（P2）课程、缓存、会话保存的异常没有兜底</p>
+<table>
+<tr><td class="k">问题描述</td><td>目前只对「大模型不可用」做了降级处理。课程接口、缓存或会话保存出现其他异常时，接口直接报 500 错误，并且本轮只保存了用户消息、没有保存助手回复。</td></tr>
+<tr><td class="k">对应需求</td><td>FR-006：每次对话保存用户与助手两条记录；11.1 节：异常时返回降级结果</td></tr>
+<tr><td class="k">代码位置</td><td><p class="code">contexts/sales_assistant/application/service.py（chat 方法）</p></td></tr>
+<tr><td class="k">整改动作</td><td>在对话入口增加统一的异常处理：出现未预期异常时返回友好的降级话术，并补写助手消息。</td></tr>
+<tr><td class="k">验收标准</td><td>课程接口、缓存或会话保存任一出错时，接口仍返回 200 和友好提示，不向用户暴露内部错误；会话保存服务本身不可用的情况只要求返回友好提示。</td></tr>
+<tr><td class="k">负责人</td><td>sales 模块负责人</td></tr>
+</table>
+
+<p class="item-title">ZG-08（P3）应用层代码违反分层约束</p>
+<table>
+<tr><td class="k">问题描述</td><td>FAQ 知识库服务位于应用层，却直接引用了基础设施层的 FAQ 解析代码和公共异常类，不符合协作规约中「应用层只通过端口注入能力」的约束。</td></tr>
+<tr><td class="k">对应依据</td><td>AGENTS.md 第 4 节（架构与跨模块依赖）</td></tr>
+<tr><td class="k">代码位置</td><td><p class="code">contexts/sales_assistant/application/faq_kb_service.py</p></td></tr>
+<tr><td class="k">整改动作</td><td>把 FAQ 文件解析改造成端口，由基础设施层实现并在装配处注入；应用层只依赖端口。</td></tr>
+<tr><td class="k">验收标准</td><td>架构依赖检查通过。</td></tr>
+<tr><td class="k">负责人</td><td>sales 模块负责人</td></tr>
+</table>
+
+<p class="item-title">ZG-09（P3）FAQ 中直接写明了学费金额</p>
+<table>
+<tr><td class="k">问题描述</td><td>需求规定课程推荐话术不展示价格，但 FAQ 中「学费多少钱」一条直接写有「标准学费是 12800 元」。报名咨询是否允许报价，需要业务给出明确口径。</td></tr>
+<tr><td class="k">对应需求</td><td>FR-002：话术不展示课时与价格</td></tr>
+<tr><td class="k">问题位置</td><td><p class="code">contexts/sales_assistant/data/faq.md（学费多少钱条目）</p></td></tr>
+<tr><td class="k">整改动作</td><td>由业务确认报名咨询是否允许报价；如不允许，在后台修改该条 FAQ。</td></tr>
+<tr><td class="k">验收标准</td><td>形成书面确认结论，FAQ 内容与结论一致。</td></tr>
+<tr><td class="k">负责人</td><td>业务方确认</td></tr>
+</table>
+
+<p class="item-title">ZG-10（P3）模块文档与代码不一致</p>
+<table>
+<tr><td class="k">问题描述</td><td>《集成说明-给组长》和《开发计划与进度》仍写着 42 个测试、课程使用模拟数据、访客签发待定，与当前代码的实际情况不符。</td></tr>
+<tr><td class="k">代码位置</td><td><p class="code">contexts/sales_assistant/集成说明-给组长.md</p><p class="code">contexts/sales_assistant/开发计划与进度.md</p></td></tr>
+<tr><td class="k">整改动作</td><td>更新测试数量、课程数据源、访客接入的现状。</td></tr>
+<tr><td class="k">验收标准</td><td>文档内容与代码一致。</td></tr>
+<tr><td class="k">负责人</td><td>sales 模块负责人</td></tr>
+</table>
+
+<p class="item-title">ZG-11（P3）代码改动未在规定分支上提交</p>
+<table>
+<tr><td class="k">问题描述</td><td>当前工作区位于 master 分支，sales 模块有未提交的改动（服务层、模拟课程数据、FAQ 向量存储及测试文件）。按协作规约，业务改动应在 feature/sales 分支上提交。</td></tr>
+<tr><td class="k">对应依据</td><td>AGENTS.md 第 2 节、第 9 节（分支与协作）</td></tr>
+<tr><td class="k">整改动作</td><td>确认未提交改动不会丢失后，切换到 feature/sales 分支提交。</td></tr>
+<tr><td class="k">验收标准</td><td>改动只包含 sales 模块目录和本人测试目录。</td></tr>
+<tr><td class="k">负责人</td><td>sales 模块负责人</td></tr>
+</table>
+
+<h2>四、建议的整改顺序</h2>
+<li>1. 先完成 ZG-01，消除上线前的安全风险。</li>
+<li>2. 同步发出四项外部确认：向业务确认 VIP 报到接口信息（ZG-02）、是否直接推荐课程（ZG-05）、是否允许报价（ZG-09）；与组长确认 FAQ 重建的联动方案（ZG-03）。</li>
+<li>3. 等待确认期间，依次完成 ZG-04、ZG-06、ZG-07，再处理 ZG-08、ZG-10、ZG-11。</li>
+<li>4. 外部确认完成后，完成 ZG-02、ZG-03、ZG-05、ZG-09 的整改与验收。</li>
+
+<h2>五、需要配合的事项</h2>
+<table>
+<tr><th style="width:14%">配合方</th><th>事项</th><th style="width:16%">关联整改项</th></tr>
+<tr><td>业务方</td><td>提供 VIP 报到接口的地址、入参和返回格式</td><td>ZG-02</td></tr>
+<tr><td>业务方</td><td>确认选定二级分类后是否直接推荐课程</td><td>ZG-05</td></tr>
+<tr><td>业务方</td><td>确认报名咨询是否允许报价</td><td>ZG-09</td></tr>
+<tr><td>组长</td><td>确定后台发布 FAQ 后如何触发向量重建，并完成跨模块装配</td><td>ZG-03</td></tr>
+</table>
+
+</body>
+</html>

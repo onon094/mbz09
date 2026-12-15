@@ -141,6 +141,8 @@ class MilvusFaqStore:
             return
         dim = len(vectors[0]) if vectors and vectors[0] else self._embedding_dim
         self._ensure_collection_sync(client, dim)
+        # 服务重启后：集合存在但处于 released 状态，写之前也先确保 load 好（避免 query/delete 报 101）。
+        self._ensure_loaded_sync(client)
         rows = [
             {
                 "faq_id": _fit_utf8(chunk.faq_id, _MAX_FAQ_ID_BYTES),
@@ -158,6 +160,7 @@ class MilvusFaqStore:
         """查询集合里现在有哪些 faq_id（重建时用来找“已删除的旧条目”）。"""
         if not client.has_collection(self._collection_name):
             return []
+        self._ensure_loaded_sync(client)
         rows = client.query(
             collection_name=self._collection_name,
             filter='faq_id != ""',
@@ -170,6 +173,7 @@ class MilvusFaqStore:
         """按 faq_id 删除若干条（faq.md 里已经没有的旧 FAQ）。"""
         if not ids or not client.has_collection(self._collection_name):
             return
+        self._ensure_loaded_sync(client)
         # 分小批删，避免表达式太长。
         for start in range(0, len(ids), _DELETE_BATCH):
             batch = ids[start : start + _DELETE_BATCH]
@@ -210,6 +214,8 @@ class MilvusFaqStore:
         """集合里一共有多少行（= chunk 数）。"""
         if not client.has_collection(self._collection_name):
             return 0
+        # 重启后集合是 released 状态；先确保 load，避免查询/统计报错。
+        self._ensure_loaded_sync(client)
         stats = client.get_collection_stats(self._collection_name)
         try:
             return int(stats.get("row_count", 0))
@@ -220,6 +226,8 @@ class MilvusFaqStore:
         """集合里最大的 built_at（= 最近一次重建时间）。"""
         if not client.has_collection(self._collection_name):
             return None
+        # 重启后集合是 released 状态；不 load 就 query 会报 MilvusException 101。
+        self._ensure_loaded_sync(client)
         rows = client.query(
             collection_name=self._collection_name,
             filter='faq_id != ""',

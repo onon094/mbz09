@@ -159,6 +159,31 @@ async def test_direction_guide_select_level1(fakes):
     assert reply.options == [{"id": "be_java", "name": "Java 后端工程师"}]
 
 
+async def test_direction_guide_select_level2_recommends_courses(fakes):
+    """ZG-05 方案 B：选完二级岗位后直接返回课程推荐，不再让用户多问一句。"""
+    service = build_service(fakes, reply="后端方向有这些课程")
+    await service.chat("后端开发", "conv-1")  # 先选一级
+    reply = await service.chat("Java 后端工程师", "conv-1")  # 再选二级
+
+    assert reply.intent == "course_intro"
+    assert "已选" in reply.reply
+    assert reply.courses
+    assert reply.courses[0]["name"] == "Java 后端工程师"
+    assert "后端方向有这些课程" in reply.reply
+
+
+async def test_direction_guide_select_level2_no_courses_tells_truth(fakes):
+    """选完二级但该岗位没课程：如实告知并引导留资，不编造。"""
+    fakes["course"].courses_map = {}
+    service = build_service(fakes)
+    await service.chat("后端开发", "conv-1")  # 先选一级
+    reply = await service.chat("Java 后端工程师", "conv-1")  # 再选二级
+
+    assert reply.courses == []
+    assert "没有匹配" in reply.reply
+    assert reply.form is not None
+
+
 async def test_context_source_refs_recorded_on_messages(fakes):
     """FR-006：会话消息的 source_refs 带上当时的意向方向/岗位上下文。"""
     service = build_service(fakes)
@@ -515,3 +540,161 @@ async def test_course_pitch_includes_intro(fakes):
     # 课程 intro 是 "Java 全栈课程"，应该出现在交给大模型的提示词里
     assert service.llm.last_user_content is not None
     assert "Java 全栈课程" in service.llm.last_user_content
+
+
+# ---------- FAQ 兜底（带护栏）测试 ----------
+
+
+def _faq(question, answer, score):
+    """造一条带分数的 FAQ（方便控制“像不像”）。"""
+    return FaqEntry(question=question, answer=answer, score=score)
+
+
+async def test_faq_fallback_answers_when_fallback_intent(fakes):
+    """fallback 意图，但 FAQ 高置信命中 -> 用 FAQ 回答，而不是“没把握回答”。"""
+    fakes["faq"] = FakeFaqRetriever(
+        entries=[_faq("学费是多少？", "标准学费 12800 元。", 0.9)]
+    )
+    service = build_service(fakes, classify=lambda m: "fallback", reply="")
+    reply = await service.chat("学费多少钱", "conv-1")
+    assert "12800" in reply.reply
+
+
+async def test_faq_fallback_answers_when_intent_none(fakes):
+    """识别不出意图（None）时，FAQ 高置信命中 -> 也能用 FAQ 回答。"""
+    fakes["faq"] = FakeFaqRetriever(
+        entries=[_faq("老师几点在线？", "老师早 9 点到晚 11 点在线。", 0.9)]
+    )
+    service = build_service(fakes, classify=lambda m: None, reply="")
+    reply = await service.chat("老师几点上班", "conv-1")
+    assert "在线" in reply.reply
+
+
+async def test_faq_fallback_skips_when_score_too_low(fakes):
+    """fallback 意图，但 FAQ 分数不够 -> 保持原兜底，不用 FAQ。"""
+    fakes["faq"] = FakeFaqRetriever(
+        entries=[_faq("学费是多少？", "标准学费 12800 元。", 0.3)]
+    )
+    service = build_service(fakes, classify=lambda m: "fallback", reply="")
+    reply = await service.chat("学费多少钱", "conv-1")
+    assert "不太有把握" in reply.reply
+    assert "12800" not in reply.reply
+
+
+async def test_faq_fallback_does_not_hijack_category_selection(fakes):
+    """选方向（命中分类名）时不能被 FAQ 抢，仍走方向状态机。"""
+    fakes["faq"] = FakeFaqRetriever(
+        entries=[_faq("AI有哪些岗位？", "AI 有这些岗位……", 0.99)]
+    )
+    service = build_service(fakes, classify=lambda m: "direction_guide", reply="")
+    reply = await service.chat("后端开发", "conv-1")
+    assert reply.intent == "direction_guide"
+    assert reply.state["level1_id"] == "be"
+    assert reply.options == [{"id": "be_java", "name": "Java 后端工程师"}]
+    assert "AI 有这些岗位" not in reply.reply
+
+
+async def test_faq_fallback_answers_direction_guide_non_selection(fakes):
+    """direction_guide 但不是选分类、且 FAQ 高置信命中 -> 用 FAQ 回答。"""
+    fakes["faq"] = FakeFaqRetriever(
+        entries=[_faq("课程涉及哪些内容？学习范围是什么？", "课程涵盖全栈内容。", 0.8)]
+    )
+    service = build_service(fakes, classify=lambda m: "direction_guide", reply="")
+    reply = await service.chat("课程涉及哪些内容？", "conv-1")
+    assert "全栈" in reply.reply
+
+
+async def test_course_intro_low_faq_score_not_hijacked(fakes):
+    """course_intro 且 FAQ 分数低（像“有什么课程？”0.647 这种）→ 不抢，仍走课程推荐/引导。"""
+    fakes["faq"] = FakeFaqRetriever(
+        entries=[_faq("课程有效期 24 个月是什么意思？", "服务期是 24 个月。", 0.6)]
+    )
+    service = build_service(fakes, classify=lambda m: "course_intro", reply="")
+    reply = await service.chat("有什么课程？", "conv-1")
+    assert "方向" in reply.reply
+    assert "24 个月" not in reply.reply
+
+
+async def test_faq_fallback_answers_course_intro_high_score(fakes):
+    """course_intro 但 FAQ 高置信命中（像“课程涉及哪些内容”0.744 这种）→ 用 FAQ 回答。"""
+    fakes["faq"] = FakeFaqRetriever(
+        entries=[_faq("课程涉及哪些内容？学习范围是什么？", "课程涵盖全栈内容。", 0.8)]
+    )
+    service = build_service(fakes, classify=lambda m: "course_intro", reply="")
+    reply = await service.chat("课程涉及哪些内容？", "conv-1")
+    assert "全栈" in reply.reply
+
+
+# ---------- 整改单 ZG-04 / ZG-06 / ZG-07 测试 ----------
+
+
+async def test_lead_save_includes_conversation_id(fakes):
+    """ZG-04：留资保存的线索里要带上会话编号，方便后台反查对话。"""
+    service = build_service(fakes, classify=lambda m: "lead_capture")
+    reply = await service.chat("我电话13812345678", "conv-abc")
+
+    assert reply.lead_saved is True
+    assert fakes["lead"].saved
+    assert fakes["lead"].saved[0].conversation_id == "conv-abc"
+
+
+async def test_empty_message_is_friendly_and_not_recorded(fakes):
+    """ZG-06：只发空格应得到友好提示，且不落会话记录。"""
+    service = build_service(fakes)
+    reply = await service.chat(" ", "conv-1")
+
+    assert "空" in reply.reply
+    assert reply.recorded is False
+    assert fakes["conversation"].messages == []
+
+
+class RaisingFaqRetriever:
+    """假 FAQ 检索：一查就抛异常，模拟检索器内部出错。"""
+
+    async def search(self, question, top_k=3):
+        raise RuntimeError("faq index down")
+
+
+async def test_unexpected_error_returns_degraded_reply(fakes):
+    """ZG-07：路由里出现没预料到的错误 -> 降级话术，而不是抛 500。"""
+    fakes["faq"] = RaisingFaqRetriever()
+    service = build_service(fakes, classify=lambda m: "fallback")
+    reply = await service.chat("学费多少钱", "conv-1")
+    assert "网络繁忙" in reply.reply
+
+
+class RaisingConversationRepository:
+    """假会话仓储：写消息就抛异常，模拟数据库挂了。"""
+
+    def __init__(self):
+        self.history = []
+
+    async def append_message(self, *, role, message, conversation_id, source_refs=None):
+        raise RuntimeError("db down")
+
+    async def list_user_messages(self, conversation_id):
+        return []
+
+
+async def test_conversation_failure_still_returns_reply(fakes):
+    """ZG-07：会话记录写失败时，仍要返回友好回复，且 recorded=False，不抛 500。"""
+    fakes["conversation"] = RaisingConversationRepository()
+    service = build_service(fakes, classify=lambda m: "study_faq")
+    reply = await service.chat("学多长时间", "conv-1")
+    assert reply.reply
+    assert reply.recorded is False
+
+
+async def test_category_selection_wins_even_when_misclassified(fakes):
+    """N-02：即使意图被误判成 fallback，选分类的消息仍要优先走方向状态机、记住选择。"""
+    # FAQ 里放一条高相似度的条目，如果护栏没生效，会被 FAQ 抢答成“AI 有这些岗位”
+    fakes["faq"] = FakeFaqRetriever(
+        entries=[_faq("AI有哪些岗位？", "AI 有这些岗位……", 0.99)]
+    )
+    service = build_service(fakes, classify=lambda m: "fallback", reply="")
+
+    reply = await service.chat("后端开发", "conv-1")
+
+    assert reply.intent == "direction_guide"
+    assert reply.state["level1_id"] == "be"
+    assert reply.options == [{"id": "be_java", "name": "Java 后端工程师"}]

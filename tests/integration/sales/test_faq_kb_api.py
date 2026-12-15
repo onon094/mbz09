@@ -1,11 +1,13 @@
 """测试：FR-032 的 FAQ 知识库接口（临时 FastAPI + 覆盖依赖，不连真实 Milvus / Embedding）。"""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from contexts.sales_assistant.application.faq_kb_service import FaqKnowledgeService
+from contexts.sales_assistant.infrastructure.faq_retriever import FaqFileSource
 from contexts.sales_assistant.interface.dependencies import get_faq_kb_service
 from contexts.sales_assistant.interface.router import router
+from shared.infrastructure.web.dependencies import get_current_user
 
 
 class FakeEmbedder:
@@ -53,10 +55,12 @@ def _make_app(tmp_path):
         "### 怎么报名？\n关键词：报名\n留联系方式。\n",
         encoding="utf-8",
     )
-    service = FaqKnowledgeService(FakeEmbedder(), FakeStore(), faq_path=faq)
+    service = FaqKnowledgeService(FakeEmbedder(), FakeStore(), source=FaqFileSource(faq))
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
     app.dependency_overrides[get_faq_kb_service] = lambda: service
+    # ZG-01：重建/状态接口需要登录；测试里覆盖成“已登录”，避免真的去验 JWT。
+    app.dependency_overrides[get_current_user] = lambda: object()
     return app
 
 
@@ -79,3 +83,18 @@ def test_rebuild_then_status(tmp_path):
         assert status["chunk_count"] == 2
         assert status["last_built_at"] == rebuilt["built_at"]
         assert status["status"] == "ready"
+
+
+def test_rebuild_requires_login(tmp_path):
+    """ZG-01：没有登录（匿名访客）调用重建接口，应被 401 拒绝。"""
+    app = _make_app(tmp_path)
+
+    def _deny():
+        # 生产里 get_current_user 会抛 UnauthorizedError（由全局异常处理器转成 401）。
+        # 这里的测试 App 没有装全局异常处理器，所以用 HTTPException 直接表达 401。
+        raise HTTPException(status_code=401, detail="未登录")
+
+    app.dependency_overrides[get_current_user] = _deny
+    with TestClient(app) as client:
+        resp = client.post("/api/v1/sales/faqs/rebuild")
+        assert resp.status_code == 401

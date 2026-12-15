@@ -19,13 +19,15 @@ from shared.infrastructure.http.client import HTTPClient
 # 数据目录：本文件在 infrastructure/ 下，向上一级就是 contexts/sales_assistant
 _DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
-# 真实课程系统的基础地址（来自《接口清单.xlsx》，联调/上线用）
-_BASE_URL = "https://www.mbz-edu.cn"
+# 课程接口的基础地址（默认值）。N-01：真正生效的是配置 Settings.course_api_base_url，
+# 由组合根（interface/dependencies.py）读出来注入；这里只当作「配置没填时的兜底默认值」，
+# 保证本地不配也能用，而测试/预发环境通过配置就能切换地址、不用改代码。
+_DEFAULT_BASE_URL = "https://www.mbz-edu.cn"
 
-# 课程列表接口的完整地址（2026-12-12 实测确认，不需要登录）
-# 地址里的 1/50 表示“第 1 页，每页 50 门”（单个二级分类下目前最多 22 门，够用）
-# 注意：最后一段固定写 "undefined"，真正的筛选条件要放在请求体里（见 get_courses）
-_COURSE_LIST_URL = f"{_BASE_URL}/eduservice/coursefront/getFrontCourseList/1/50/undefined"
+# 课程列表接口的“路径”（2026-12-12 实测确认，不需要登录）。
+# 路径里的 1/50 表示“第 1 页，每页 50 门”（单个二级分类下目前最多 22 门，够用）。
+# 最后一段固定写 "undefined"，真正的筛选条件要放在请求体里（见 get_courses）
+_COURSE_LIST_PATH = "/eduservice/coursefront/getFrontCourseList/1/50/undefined"
 
 # 匹配 HTML 标签的正则，例如 "<p>"、"</p>"、"<br/>"
 _HTML_TAG_PATTERN = re.compile(r"<[^>]+>")
@@ -166,12 +168,15 @@ class CourseApiAdapter:
     接口挂了会回落内置兜底分类树，保证对话不中断（R2 / 可用性）。
     """
 
-    def __init__(self, http_client: HTTPClient | None = None) -> None:
+    def __init__(self, http_client: HTTPClient | None = None, base_url: str = "") -> None:
         self.http_client = http_client
+        # N-01：接口地址优先用「组合根注入的配置」，配置没填时才退回默认值。
+        # rstrip("/") 去掉结尾多余的斜杠，避免拼出 "https://xxx//eduservice" 这种双斜杠。
+        self._base_url = (base_url or _DEFAULT_BASE_URL).rstrip("/")
 
     async def _get_subject_tree(self) -> list[dict]:
         """调 getAllSubject 拿完整分类树（一级 + 二级）。"""
-        resp = await self.http_client.get(f"{_BASE_URL}/eduservice/subject/getAllSubject")
+        resp = await self.http_client.get(f"{self._base_url}/eduservice/subject/getAllSubject")
         return resp.get("data", {}).get("list", [])
 
     async def get_level1(self) -> list[Category]:
@@ -233,7 +238,7 @@ class CourseApiAdapter:
             "subjectParentId": level1_id or "",
         }
         try:
-            resp = await self.http_client.post(_COURSE_LIST_URL, json=body)
+            resp = await self.http_client.post(f"{self._base_url}{_COURSE_LIST_PATH}", json=body)
             data = resp.get("data") or {}
             items = data.get("items") or []
         except Exception:

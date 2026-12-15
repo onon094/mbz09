@@ -17,7 +17,7 @@ from contexts.sales_assistant.infrastructure.course_adapter import (
 from contexts.sales_assistant.infrastructure.embedding_adapter import (
     OpenAICompatibleEmbeddingAdapter,
 )
-from contexts.sales_assistant.infrastructure.faq_retriever import LocalFaqRetriever
+from contexts.sales_assistant.infrastructure.faq_retriever import FaqFileSource, LocalFaqRetriever
 from contexts.sales_assistant.infrastructure.faq_vector_store import MilvusFaqStore
 from contexts.sales_assistant.infrastructure.lead_repository import CrmLeadRepository
 from contexts.sales_assistant.infrastructure.vector_faq_retriever import (
@@ -76,7 +76,10 @@ def get_sales_service(
     if USE_FAKE_COURSE_API:
         course_catalog = MockCourseCatalogAdapter()  # 假数据：本地 JSON，不联网
     else:
-        course_catalog = CachedCourseCatalog(CourseApiAdapter(course_http), cache)  # 真实接口：分类树缓存
+        # N-01：把 Settings.course_api_base_url 注入真实接口适配器（没配时适配器会退回默认地址）
+        course_catalog = CachedCourseCatalog(
+            CourseApiAdapter(course_http, base_url=settings.course_api_base_url), cache
+        )  # 真实接口：分类树缓存
 
     faq_retriever = _build_faq_retriever(settings, vectorstore)
 
@@ -149,6 +152,11 @@ def get_faq_kb_service(
     service = getattr(state, "sales_faq_kb_service", None)
     if service is None:
         store = MilvusFaqStore(vectorstore, embedding_dim=settings.embedding_dim)
-        service = FaqKnowledgeService(_build_embedding_adapter(settings), store)
+        # ZG-08：把「读 faq.md」作为端口实现注入，应用层不再直接 import 基础设施解析函数。
+        service = FaqKnowledgeService(
+            _build_embedding_adapter(settings),
+            store,
+            source=FaqFileSource(),
+        )
         state.sales_faq_kb_service = service
     return service

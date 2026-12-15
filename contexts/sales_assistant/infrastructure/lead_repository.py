@@ -30,6 +30,7 @@ class CrmLeadRepository:
                     orm = CrmLead(
                         phone=lead.phone,
                         contact=lead.contact,
+                        conversation_id=lead.conversation_id,  # ZG-04：线索里带上会话编号，方便后台反查对话
                         category_id=lead.category_id,
                         name=lead.name,
                         remark=lead.remark,

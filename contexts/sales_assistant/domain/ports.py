@@ -84,6 +84,9 @@ class Lead:
     name: str | None = None         # 姓氏（客户留资时填的姓氏）
     remark: str | None = None       # 备注（本轮原话，便于老师回看）
     source: str = "sales"           # 来源，固定 sales
+    #: 这条线索来自哪次会话（conversation_id）。ZG-04：保存时一起写入，
+    #: 后台才能从一条线索反查到「是哪一次对话里留下的联系方式」。
+    conversation_id: str | None = None
     #: 是否已挂接 VIP 报到流程：True 成功 / False 失败 / None 尚未上报。
     vip_registered: bool | None = None
 
@@ -157,6 +160,18 @@ class FaqVectorStorePort(Protocol):
     # 最近一次构建时间（没建过返回 None）
 
 
+class FaqSourcePort(Protocol):
+    """FAQ 内容源：应用层只认这个口子，不关心 FAQ 是从 faq.md 还是别处来的。
+
+    ZG-08：以前「重建」用例直接 import 基础设施的 LocalFaqRetriever._load 来解析
+    faq.md，这是应用层越层。现在把“解析 FAQ 文件”抽成端口，由基础设施实现，
+    应用层只依赖端口（本文件）。
+    """
+
+    def load(self) -> list[tuple[FaqEntry, str]]: ...
+    # 返回 [(FAQ 条目, 关键词文字), ...]，关键词可为空字符串
+
+
 class VipReportPort(Protocol):
     """VIP 上报：留资后把线索推给现有 VIP 报到流程（当前 Fake 只打日志）。"""
 
@@ -191,3 +206,15 @@ class ConversationRepositoryPort(Protocol):
 
     async def list_recent_messages(self, conversation_id: str, limit: int = 6) -> list[dict]: ...
     # 读最近若干轮对话（含 user/assistant），给意图识别与话术生成提供上下文
+
+
+class StateStore(Protocol):
+    """会话状态存取端口：存 / 取一个会话当前选了哪个一级 / 二级方向。
+
+    N-05：这个端口以前定义在 application 层，现在按分层挪到领域层（本文件）。
+    实现是缓存（Redis / 本地），由组合根注入。
+    """
+
+    async def get(self, key: str) -> dict | None: ...
+
+    async def set(self, key: str, value: dict, ttl: int | None = None) -> None: ...

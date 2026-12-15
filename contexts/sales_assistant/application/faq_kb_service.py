@@ -20,17 +20,18 @@ import asyncio
 import hashlib
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 
+# ZG-08：应用层只依赖领域（domain），不 import 基础设施（infrastructure）或 shared。
+# 所以「读 FAQ 文件」通过端口 FaqSourcePort 注入；「重建失败」用领域异常 FaqRebuildError 表示。
+from contexts.sales_assistant.domain.exceptions import FaqRebuildError
 from contexts.sales_assistant.domain.ports import (
     EmbeddingPort,
     FaqChunk,
     FaqKbStatus,
     FaqRebuildResult,
+    FaqSourcePort,
     FaqVectorStorePort,
 )
-from contexts.sales_assistant.infrastructure.faq_retriever import _FAQ_PATH, LocalFaqRetriever
-from shared.common.exception.errors import UpstreamError
 
 logger = logging.getLogger(__name__)
 
@@ -78,12 +79,12 @@ class FaqKnowledgeService:
         embedder: EmbeddingPort | None,
         store: FaqVectorStorePort,
         *,
-        faq_path: Path | None = None,
+        source: FaqSourcePort,
         collection_name: str = _COLLECTION_NAME,
     ) -> None:
         self._embedder = embedder
         self._store = store
-        self._faq_path = Path(faq_path or _FAQ_PATH)
+        self._source = source  # FAQ 内容源（读 faq.md 解析成条目），实现由外部注入
         self._collection_name = collection_name
         # 同一时刻只允许一个重建任务，防止两人同时点重建写出“半新半旧”的数据。
         self._rebuild_lock = asyncio.Lock()
@@ -95,14 +96,14 @@ class FaqKnowledgeService:
         要求的“sales_faq 重建结果”。
         """
         if self._embedder is None:
-            raise UpstreamError("尚未配置 Embedding（EMBEDDING_API_KEY / MODEL / BASE_URL）")
+            raise FaqRebuildError("尚未配置 Embedding（EMBEDDING_API_KEY / MODEL / BASE_URL）")
 
         async with self._rebuild_lock:
-            # 第 1 步：读 faq.md，按 ### 切成一条条 FAQ（复用本地检索的解析规则）。
+            # 第 1 步：读 faq.md，按 ### 切成一条条 FAQ（解析规则由端口 FaqSourcePort 提供）。
             try:
-                pairs = LocalFaqRetriever._load(self._faq_path)
-            except Exception as exc:  # noqa: BLE001 - 读文件失败转成明确的 502
-                raise UpstreamError("读取 faq.md 失败") from exc
+                pairs = self._source.load()
+            except Exception as exc:  # noqa: BLE001 - 读文件失败转成明确的业务错误
+                raise FaqRebuildError("读取 faq.md 失败") from exc
 
             # 第 2 步：把每条 FAQ 变成 FaqChunk（问题或答案为空 -> 跳过并计数）。
             chunks: list[FaqChunk] = []

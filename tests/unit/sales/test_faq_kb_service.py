@@ -5,7 +5,8 @@ import asyncio
 import pytest
 
 from contexts.sales_assistant.application.faq_kb_service import FaqKnowledgeService
-from shared.common.exception.errors import UpstreamError
+from contexts.sales_assistant.domain.exceptions import FaqRebuildError
+from contexts.sales_assistant.infrastructure.faq_retriever import FaqFileSource
 
 
 class FakeEmbedder:
@@ -70,7 +71,7 @@ def _make_faq(tmp_path):
 async def test_rebuild_writes_chunks_and_reports_result(tmp_path):
     """重建：3 条 FAQ 全写入，返回 processed/skipped/failed/total_chunks/built_at。"""
     store = FakeStore()
-    service = FaqKnowledgeService(FakeEmbedder(), store, faq_path=_make_faq(tmp_path))
+    service = FaqKnowledgeService(FakeEmbedder(), store, source=FaqFileSource(_make_faq(tmp_path)))
 
     result = await service.rebuild()
 
@@ -89,7 +90,7 @@ async def test_rebuild_removes_stale_entries(tmp_path):
     """faq.md 删掉的旧条目，重建时会从集合里删掉。"""
     faq = _make_faq(tmp_path)
     store = FakeStore()
-    service = FaqKnowledgeService(FakeEmbedder(), store, faq_path=faq)
+    service = FaqKnowledgeService(FakeEmbedder(), store, source=FaqFileSource(faq))
     first = await service.rebuild()
     assert first.total_chunks == 3
 
@@ -108,7 +109,7 @@ async def test_rebuild_counts_failed_when_embedding_fails(tmp_path):
     """embedding 失败：failed 计数正确，processed=0，不抛异常。"""
     store = FakeStore()
     service = FaqKnowledgeService(
-        FakeEmbedder(fail=True), store, faq_path=_make_faq(tmp_path)
+        FakeEmbedder(fail=True), store, source=FaqFileSource(_make_faq(tmp_path))
     )
 
     result = await service.rebuild()
@@ -125,7 +126,7 @@ async def test_rebuild_skips_empty_question(tmp_path):
         "# FAQ\n\n### \n一些答案\n\n### 正常问题\n正常答案\n", encoding="utf-8"
     )
     store = FakeStore()
-    service = FaqKnowledgeService(FakeEmbedder(), store, faq_path=faq)
+    service = FaqKnowledgeService(FakeEmbedder(), store, source=FaqFileSource(faq))
 
     result = await service.rebuild()
 
@@ -135,15 +136,15 @@ async def test_rebuild_skips_empty_question(tmp_path):
 
 async def test_rebuild_without_embedding_config_raises(tmp_path):
     """没配 Embedding 时重建明确报错（不假装成功）。"""
-    service = FaqKnowledgeService(None, FakeStore(), faq_path=_make_faq(tmp_path))
-    with pytest.raises(UpstreamError):
+    service = FaqKnowledgeService(None, FakeStore(), source=FaqFileSource(_make_faq(tmp_path)))
+    with pytest.raises(FaqRebuildError):
         await service.rebuild()
 
 
 async def test_status_ready_after_rebuild(tmp_path):
     """重建后：状态 ready，chunk 数=3，最近构建时间=本次 built_at。"""
     store = FakeStore()
-    service = FaqKnowledgeService(FakeEmbedder(), store, faq_path=_make_faq(tmp_path))
+    service = FaqKnowledgeService(FakeEmbedder(), store, source=FaqFileSource(_make_faq(tmp_path)))
     result = await service.rebuild()
 
     status = await service.status()
@@ -156,7 +157,7 @@ async def test_status_ready_after_rebuild(tmp_path):
 
 async def test_status_empty_before_any_rebuild(tmp_path):
     """还没重建过：chunk 数 0，最近构建时间 None，状态 empty。"""
-    service = FaqKnowledgeService(FakeEmbedder(), FakeStore(), faq_path=_make_faq(tmp_path))
+    service = FaqKnowledgeService(FakeEmbedder(), FakeStore(), source=FaqFileSource(_make_faq(tmp_path)))
 
     status = await service.status()
 
@@ -172,7 +173,7 @@ async def test_status_unavailable_when_store_fails(tmp_path):
         async def count(self):
             raise RuntimeError("milvus down")
 
-    service = FaqKnowledgeService(FakeEmbedder(), FailingStore(), faq_path=_make_faq(tmp_path))
+    service = FaqKnowledgeService(FakeEmbedder(), FailingStore(), source=FaqFileSource(_make_faq(tmp_path)))
 
     status = await service.status()
 
@@ -229,7 +230,7 @@ class ConcurrencyEmbedder:
 async def test_concurrent_rebuilds_are_serialized(tmp_path):
     """同一个 service 被并发调用两次重建：锁让它们排队，不会同时进 embedding。"""
     embedder = ConcurrencyEmbedder()
-    service = FaqKnowledgeService(embedder, FakeStore(), faq_path=_make_faq(tmp_path))
+    service = FaqKnowledgeService(embedder, FakeStore(), source=FaqFileSource(_make_faq(tmp_path)))
 
     results = await asyncio.gather(service.rebuild(), service.rebuild())
 
