@@ -267,14 +267,14 @@ describe('练习与考试页', () => {
 })
 
 describe('学情分析页', () => {
-  it('渲染画像卡片与趋势区块，不显示 0% 冒充数据', async () => {
+  it('渲染画像卡片、章节正确率趋势与优先复习，不显示 0% 冒充数据', async () => {
     const wrapper = await mountAt('/analytics', ROLE.STUDENT)
     await settle(150)
 
     expect(wrapper.text()).toContain('学情分析')
     expect(wrapper.text()).toContain('总体正确率')
-    expect(wrapper.text()).toContain('掌握度趋势')
-    expect(wrapper.text()).toContain('薄弱点与建议')
+    expect(wrapper.text()).toContain('章节正确率趋势')
+    expect(wrapper.text()).toContain('优先复习')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 })
