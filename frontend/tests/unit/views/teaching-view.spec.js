@@ -152,4 +152,39 @@ describe('智能助教页', () => {
 
     expect(wrapper.findAll('.turn--user')).toHaveLength(0)
   })
+
+  it('支持删除历史会话并从侧栏移除', async () => {
+    const { wrapper } = await mountView()
+    await waitFor(() => wrapper.findAll('.conv__del').length > 0)
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    try {
+      await wrapper.find('.conv__del').trigger('click')
+      await waitFor(() => wrapper.findAll('.conv__row').length === 0)
+      expect(wrapper.text()).toContain('还没有历史会话')
+    } finally {
+      confirmSpy.mockRestore()
+    }
+  })
+
+  it('课件阅读器默认聚焦当前章节，支持一键切换完整讲义', async () => {
+    const { wrapper } = await mountView()
+
+    await ask(wrapper, '知识图谱解决了什么问题？')
+    await waitFor(() => wrapper.find('.turn__actions').exists())
+
+    await wrapper.findAll('.cite')[0].trigger('click')
+    await waitFor(() => wrapper.find('.reader').exists())
+    await waitFor(() => wrapper.find('.focus-card').exists())
+
+    expect(wrapper.find('.reader__toggle').text()).toBe('查看完整讲义')
+    expect(wrapper.find('.reader__body').text()).toContain('结构化表达')
+    expect(wrapper.find('.reader__body').text()).not.toContain('为什么需要溯源')
+
+    await wrapper.find('.reader__toggle').trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.reader__toggle').text()).toBe('仅看当前章节')
+    expect(wrapper.find('.reader__body').text()).toContain('为什么需要溯源')
+  })
 })

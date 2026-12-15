@@ -67,6 +67,11 @@ class ConversationListResponse(BaseModel):
     page_size: int
 
 
+class DeleteConversationResponse(BaseModel):
+    deleted: bool
+    conversation_id: str
+
+
 class ConversationMessageSchema(BaseModel):
     message_id: str
     conversation_id: str

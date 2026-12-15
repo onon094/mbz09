@@ -76,6 +76,8 @@ export const API_ENDPOINTS = {
     askStream: '/teaching/ask/stream',
     feedback: '/teaching/feedback',
     conversations: '/teaching/conversations',
+    conversation: (conversationId) =>
+      `/teaching/conversations/${encodeURIComponent(conversationId)}`,
     messages: (conversationId) =>
       `/teaching/conversations/${encodeURIComponent(conversationId)}/messages`,
     documentContent: (documentId) =>

@@ -31,6 +31,8 @@ const QUESTION_MAX = 2000
 const conversations = ref([])
 const conversationsLoading = ref(true)
 const conversationId = ref(null)
+const deletingId = ref(null)
+const sideError = ref('')
 
 /* ---------- 消息 ---------- */
 const messages = ref([])
@@ -148,6 +150,26 @@ function newConversation() {
   sendError.value = ''
   readerOpen.value = false
   syncQuery(null)
+}
+
+async function removeConversation(id) {
+  if (!id || deletingId.value || sending.value) return
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+    if (!window.confirm('确认删除这条历史会话吗？删除后不可恢复。')) return
+  }
+  sideError.value = ''
+  deletingId.value = id
+  try {
+    await teachingApi.deleteConversation(id)
+    conversations.value = conversations.value.filter((item) => item.conversation_id !== id)
+    if (conversationId.value === id) {
+      newConversation()
+    }
+  } catch (error) {
+    sideError.value = readableError(error)
+  } finally {
+    deletingId.value = null
+  }
 }
 
 function syncQuery(id) {
@@ -392,10 +414,11 @@ watch(readerOpen, (value) => {
 
       <section class="side__block side__block--grow">
         <p class="side__label">历史会话</p>
+        <p v-if="sideError" class="side__error" role="alert">{{ sideError }}</p>
         <p v-if="conversationsLoading" class="side__hint">正在加载…</p>
         <p v-else-if="!conversations.length" class="side__hint">还没有历史会话。</p>
         <ul v-else class="conv">
-          <li v-for="item in conversations" :key="item.conversation_id">
+          <li v-for="item in conversations" :key="item.conversation_id" class="conv__row">
             <button
               type="button"
               class="conv__item"
@@ -404,6 +427,16 @@ watch(readerOpen, (value) => {
             >
               <span class="conv__time">{{ formatRelativeDay(item.last_message_time) || '刚刚' }}</span>
               <span class="conv__count">{{ item.message_count }} 条消息</span>
+            </button>
+            <button
+              type="button"
+              class="conv__del"
+              :disabled="sending || deletingId === item.conversation_id"
+              aria-label="删除会话"
+              title="删除会话"
+              @click.stop="removeConversation(item.conversation_id)"
+            >
+              ×
             </button>
           </li>
         </ul>
@@ -630,11 +663,18 @@ watch(readerOpen, (value) => {
   gap: var(--sp-1);
 }
 
+.conv__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .conv__item {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  width: 100%;
   padding: var(--sp-2);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -650,6 +690,38 @@ watch(readerOpen, (value) => {
 .conv__item.is-active {
   border-color: var(--brand-500);
   background: var(--brand-50);
+}
+
+.conv__del {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.conv__row:hover .conv__del,
+.conv__item.is-active + .conv__del,
+.conv__del:focus-visible {
+  opacity: 1;
+}
+
+.conv__del:hover:not(:disabled) {
+  background: var(--danger-100);
+  color: var(--danger-600);
+  opacity: 1;
+}
+
+.conv__del:disabled {
+  cursor: not-allowed;
+  opacity: 0.25;
 }
 
 .conv__time {

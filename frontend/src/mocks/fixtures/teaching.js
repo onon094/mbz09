@@ -174,6 +174,13 @@ export function mockMessages(conversationId) {
   }
 }
 
+export function mockDeleteConversation(conversationId) {
+  const key = String(conversationId)
+  if (!conversations.has(key)) return false
+  conversations.delete(key)
+  return true
+}
+
 /** 记录一条问答到历史，保证「刷新页面能恢复会话」这件事在 Mock 下也成立。 */
 function appendMessages(conversationId, courseId, question, answer) {
   const found = conversations.get(conversationId) || {

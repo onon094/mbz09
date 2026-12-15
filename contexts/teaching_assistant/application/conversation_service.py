@@ -50,6 +50,17 @@ class ConversationService:
             after_sequence=after_sequence,
         )
 
+    async def delete_conversation(
+        self,
+        *,
+        user_id: str,
+        conversation_id: str,
+    ) -> None:
+        await self._history.delete_conversation(
+            user_id=user_id,
+            conversation_id=conversation_id,
+        )
+
     async def submit_feedback(
         self,
         *,

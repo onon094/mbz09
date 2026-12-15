@@ -4,7 +4,7 @@ import asyncio
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from shared.common.exception.errors import (
@@ -216,3 +216,20 @@ class ConversationStore:
                 .limit(page_size)
             )
             return [dict(row) for row in (await session.execute(query)).mappings()]
+
+    async def delete_conversation(self, *, identity, source, conversation_id) -> int:
+        self._source(source)
+        canonical_id = self._conversation_id(conversation_id)
+        async with self.session_factory() as session:
+            await self._check_identity(session, identity)
+            head = await self._head(session, canonical_id, identity, source, lock=True)
+            if not head:
+                raise NotFoundError("会话不存在")
+            result = await session.execute(
+                delete(ConversationMessage).where(
+                    ConversationMessage.conversation_id == canonical_id,
+                    ConversationMessage.source == source,
+                )
+            )
+            await session.commit()
+            return int(result.rowcount or 0)

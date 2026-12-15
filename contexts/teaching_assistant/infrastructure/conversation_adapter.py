@@ -134,6 +134,19 @@ class SharedConversationAdapter:
             )
         return items
 
+    async def delete_conversation(
+        self,
+        *,
+        user_id: str,
+        conversation_id: str,
+    ) -> None:
+        identity = ConversationIdentity(user_id=user_id)
+        await self._store.delete_conversation(
+            identity=identity,
+            source="teaching",
+            conversation_id=conversation_id,
+        )
+
 
 class CacheFeedbackAdapter:
     """将点赞/点踩反馈写入模块隔离缓存命名空间（不新增未冻结 SQL 表）。"""

@@ -18,28 +18,46 @@ const emit = defineEmits(['cite'])
 /** 把 token 摊平成可渲染片段；文本 token 再按高亮词切分。 */
 const parts = computed(() => {
   const result = []
-  const quote = String(props.highlight || '').trim()
+  const rawQuote = String(props.highlight || '').trim()
+
+  const findMatchedNeedle = (text) => {
+    if (!rawQuote) return ''
+    if (text.includes(rawQuote)) return rawQuote
+    // 后端 quote 可能跨多行或长达 240 字：拆成有辨识度的子句逐一匹配
+    const sentenceClauses = rawQuote
+      .split(/[\r\n。！？；;!?]+/)
+      .map((item) => item.trim())
+      .filter((item) => item.length >= 6)
+    const spaceClauses = rawQuote
+      .split(/\s+/)
+      .map((item) => item.trim())
+      .filter((item) => item.length >= 6)
+    const candidates = [...new Set([...sentenceClauses, ...spaceClauses])]
+      .sort((a, b) => b.length - a.length)
+      .slice(0, 10)
+    return candidates.find((clause) => text.includes(clause)) || ''
+  }
 
   props.tokens.forEach((token) => {
-    if (token.type !== 'text' || !quote) {
+    if (token.type !== 'text' || !rawQuote) {
       result.push({ kind: token.type, text: token.text, href: token.href, index: token.index })
       return
     }
 
     const text = token.text
-    let cursor = 0
-    let found = text.indexOf(quote)
-
-    if (found === -1) {
+    const needle = findMatchedNeedle(text)
+    if (!needle) {
       result.push({ kind: 'text', text })
       return
     }
 
+    let cursor = 0
+    let found = text.indexOf(needle)
     while (found !== -1) {
       if (found > cursor) result.push({ kind: 'text', text: text.slice(cursor, found) })
-      result.push({ kind: 'mark', text: quote })
-      cursor = found + quote.length
-      found = text.indexOf(quote, cursor)
+      result.push({ kind: 'mark', text: needle })
+      cursor = found + needle.length
+      found = text.indexOf(needle, cursor)
     }
     if (cursor < text.length) result.push({ kind: 'text', text: text.slice(cursor) })
   })

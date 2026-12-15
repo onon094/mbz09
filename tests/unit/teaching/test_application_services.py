@@ -215,6 +215,9 @@ class FakeHistory:
     async def list_messages(self, *, user_id, conversation_id, limit, after_sequence):
         return []
 
+    async def delete_conversation(self, *, user_id, conversation_id):
+        self.appended = [item for item in self.appended if item["conversation_id"] != conversation_id]
+
 
 class FakeContentPort:
     def __init__(self, contents):

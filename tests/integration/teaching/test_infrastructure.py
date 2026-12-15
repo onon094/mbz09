@@ -25,7 +25,7 @@ from contexts.teaching_assistant.infrastructure.document_repository import SqlDo
 from contexts.teaching_assistant.infrastructure.markdown_loader import LocalMarkdownContentStore
 from contexts.teaching_assistant.infrastructure.milvus_chunk_store import MilvusChunkStore
 from contexts.teaching_assistant.infrastructure.rerank_adapter import HttpRerankAdapter
-from shared.common.exception.errors import ForbiddenError
+from shared.common.exception.errors import ForbiddenError, NotFoundError
 from shared.common.util.data import utc_now
 from shared.infrastructure.cache.store import RedisCacheAdapter
 from shared.infrastructure.config.settings import Settings
@@ -145,6 +145,20 @@ async def test_shared_conversation_and_feedback_adapters(sqlite_session_factory)
         rating="up",
     )
     assert await redis_cache.exists(f"teaching:feedback:{user_id}:{msg_id}")
+
+    async with sqlite_session_factory() as s, transaction(s):
+        other = SysUser(username="student2")
+        s.add(other)
+        await s.flush()
+        other_id = other.user_id
+
+    with pytest.raises(ForbiddenError):
+        await adapter.delete_conversation(user_id=other_id, conversation_id=conv_id)
+
+    await adapter.delete_conversation(user_id=user_id, conversation_id=conv_id)
+    assert await adapter.list_conversations(user_id=user_id, page=1, page_size=10) == []
+    with pytest.raises(NotFoundError):
+        await adapter.list_messages(user_id=user_id, conversation_id=conv_id, limit=20, after_sequence=0)
 
 
 async def test_redis_exact_cache_roundtrip():

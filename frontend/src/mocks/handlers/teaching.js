@@ -3,6 +3,7 @@ import {
   MOCK_DOCUMENT,
   mockAsk,
   mockConversations,
+  mockDeleteConversation,
   mockMessages,
 } from '../fixtures/teaching'
 
@@ -40,6 +41,16 @@ export const teachingHandlers = {
     const data = mockMessages(conversationId)
     if (!data) throw mockError(404, 'NOT_FOUND', '会话不存在')
     return { __delay: 160, __data: data }
+  },
+
+  async 'teaching/deleteConversation'({ config, params } = {}) {
+    const url = String(config?.url ?? '')
+    const matched = url.match(/conversations\/([^/]+)$/)
+    const conversationId = decodeURIComponent(matched?.[1] ?? params?.conversation_id ?? '')
+    if (!mockDeleteConversation(conversationId)) {
+      throw mockError(404, 'NOT_FOUND', '会话不存在')
+    }
+    return { __delay: 100, __data: { deleted: true, conversation_id: conversationId } }
   },
 
   async 'teaching/document'() {

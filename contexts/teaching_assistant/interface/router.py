@@ -24,6 +24,7 @@ from contexts.teaching_assistant.interface.schemas import (
     AskResponse,
     ConversationListResponse,
     ConversationMessagesResponse,
+    DeleteConversationResponse,
     DocumentContentResponse,
     FeedbackRequest,
     FeedbackResponse,
@@ -146,6 +147,23 @@ async def list_conversation_messages(
         limit=limit,
         after_sequence=after_sequence,
     )
+
+
+@router.delete(
+    "/conversations/{conversation_id}",
+    response_model=DeleteConversationResponse,
+    operation_id="teaching_delete_conversation",
+)
+async def delete_conversation(
+    conversation_id: str,
+    principal: Annotated[object, Depends(get_current_user)],
+    service: Annotated[ConversationService, Depends(get_conversation_service)],
+) -> DeleteConversationResponse:
+    await service.delete_conversation(
+        user_id=principal.user_id,
+        conversation_id=conversation_id,
+    )
+    return DeleteConversationResponse(deleted=True, conversation_id=conversation_id)
 
 
 @router.get(

@@ -214,3 +214,64 @@ export function buildHeadingAnchorMap(anchors = []) {
   })
   return map
 }
+
+/**
+ * 按后端 reader_anchor 提取对应章节（从命中标题起到下一同级/更高级标题前），
+ * 避免点一条出处时右侧阅读器直接把整份长讲义全部渲染出来。
+ */
+export function extractSectionByAnchor(markdown, targetAnchor, headingAnchors = {}) {
+  const source = String(markdown ?? '')
+  const target = String(targetAnchor ?? '').trim()
+  if (!source || !target) {
+    return { found: false, markdown: source, totalLines: 0, sectionLines: 0 }
+  }
+
+  const lines = source.replace(/\r\n/g, '\n').split('\n')
+  let inFence = false
+  let matchedStart = -1
+  let matchedLevel = 0
+  let matchedEnd = lines.length
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+
+    const match = line.trim().match(/^(#{1,6})\s+(.+)$/)
+    if (!match) continue
+
+    const level = match[1].length
+    const text = match[2].trim()
+    const anchor = headingAnchors[text] || anchorize(text)
+
+    if (matchedStart === -1) {
+      if (anchor === target) {
+        matchedStart = i
+        matchedLevel = level
+      }
+    } else if (level <= matchedLevel) {
+      matchedEnd = i
+      break
+    }
+  }
+
+  if (matchedStart === -1) {
+    return { found: false, markdown: source, totalLines: lines.length, sectionLines: lines.length }
+  }
+
+  const slicedLines = lines.slice(matchedStart, matchedEnd)
+  const sliced = slicedLines.join('\n').trim()
+  if (!sliced) {
+    return { found: false, markdown: source, totalLines: lines.length, sectionLines: lines.length }
+  }
+
+  return {
+    found: true,
+    markdown: sliced,
+    totalLines: lines.length,
+    sectionLines: slicedLines.length,
+  }
+}

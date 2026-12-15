@@ -372,6 +372,27 @@ async def test_teaching_end_to_end_ask_cache_jump_stream_and_auth(api_env):
     missing_doc = await client.get(f"/api/v1/teaching/documents/{uuid4()}/content", headers=auth)
     assert missing_doc.status_code == 404
 
+    # 12. 越权删他人会话 403，本人删除成功且不可再查
+    admin_auth = {"Authorization": f"Bearer {api_env['admin_token']}"}
+    forbidden_del = await client.delete(
+        f"/api/v1/teaching/conversations/{body1['conversation_id']}",
+        headers=admin_auth,
+    )
+    assert forbidden_del.status_code == 403
+
+    deleted = await client.delete(
+        f"/api/v1/teaching/conversations/{body1['conversation_id']}",
+        headers=auth,
+    )
+    assert deleted.status_code == 200
+    assert deleted.json() == {"deleted": True, "conversation_id": body1["conversation_id"]}
+
+    after_del = await client.get(
+        f"/api/v1/teaching/conversations/{body1['conversation_id']}/messages",
+        headers=auth,
+    )
+    assert after_del.status_code == 404
+
 
 async def test_rate_limit_and_kb_switch_guards(api_env):
     client = api_env["client"]

@@ -279,6 +279,16 @@ export const teachingApi = {
     }
   },
 
+  async deleteConversation(conversationId) {
+    const data = await request.delete(API_ENDPOINTS.teaching.conversation(conversationId), {
+      mockKey: 'teaching/deleteConversation',
+    })
+    return {
+      deleted: Boolean(data?.deleted ?? true),
+      conversation_id: String(data?.conversation_id ?? conversationId),
+    }
+  },
+
   async documentContent(documentId) {
     const data = await requestJson(API_ENDPOINTS.teaching.documentContent(documentId), null, {
       mockKey: 'teaching/document',

@@ -202,6 +202,13 @@ class ConversationHistoryPort(Protocol):
         after_sequence: int,
     ) -> list[dict[str, Any]]: ...
 
+    async def delete_conversation(
+        self,
+        *,
+        user_id: str,
+        conversation_id: str,
+    ) -> None: ...
+
 
 @runtime_checkable
 class FeedbackPort(Protocol):
