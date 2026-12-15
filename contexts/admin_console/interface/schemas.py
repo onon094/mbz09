@@ -221,6 +221,24 @@ class AnswerDetailOut(BaseModel):
         return iso_z(value) or ""
 
 
+class PracticeQuotaResetItemOut(BaseModel):
+    """重置结果中单个限额类型的已用次数。"""
+
+    session_type: Literal["practice", "chapter_exam"]
+    used_before: int
+
+
+class PracticeQuotaResetOut(BaseModel):
+    student_id: str
+    quota_date: str
+    reset_at: datetime
+    items: list[PracticeQuotaResetItemOut]
+
+    @field_serializer("reset_at")
+    def _ser_time(self, value: datetime) -> str:
+        return iso_z(value) or ""
+
+
 # ---------------------------------------------------------------- 向量化触发（FR-031）
 class IndexingAcceptedOut(BaseModel):
     scope: Literal["document", "all"]
@@ -265,6 +283,8 @@ class KbDocumentOut(BaseModel):
 
 
 class KbStatusOut(BaseModel):
+    #: 知识库状态来自助教服务；能拿到响应即说明数据源可用，前端据此决定是否展示指标卡。
+    source_available: bool = True
     is_rebuilding: bool
     total_documents: int
     ready_documents: int
@@ -465,6 +485,8 @@ class ConfigReadonlyOut(BaseModel):
     label: str
     value: str
     secret: bool = False
+    #: 页面「说明」列直接读取该字段，缺失时会显示空白。
+    description: str = ""
 
 
 class RuntimeConfigOut(BaseModel):

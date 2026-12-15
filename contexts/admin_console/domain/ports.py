@@ -180,6 +180,23 @@ class PracticeReadPort(Protocol):
     ) -> Sequence[AnswerDetail]: ...
 
 
+class PracticeQuotaResetPort(Protocol):
+    """学员每日练习/考试次数重置（只写重置标记，不改历史会话）。"""
+
+    async def reset_student_quota(
+        self,
+        *,
+        student_id: str,
+        session_type: str,
+        quota_date: str,
+        day_start: datetime,
+        day_end: datetime,
+        reset_at: datetime,
+    ) -> int:
+        """记录一次重置，返回重置前计入今日限额的会话数。"""
+        ...
+
+
 class ConversationReadPort(Protocol):
     """会话只读查询（FR-029）。
 

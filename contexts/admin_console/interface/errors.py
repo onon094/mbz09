@@ -29,6 +29,7 @@ from ..domain.error import (
     PermissionDeniedError,
     TeachingKbUnavailableError,
     UploadRejectedError,
+    UserInUseError,
 )
 
 
@@ -39,6 +40,8 @@ def translate(exc: Exception) -> AppError:
     if isinstance(exc, NotFoundError):
         return NotFoundHttp(str(exc))
     if isinstance(exc, DocumentBusyError):
+        return ConflictError(str(exc))
+    if isinstance(exc, UserInUseError):
         return ConflictError(str(exc))
     if isinstance(
         exc, InvalidFollowUpError | InvalidLeadStatusError | InvalidFilterError | UploadRejectedError

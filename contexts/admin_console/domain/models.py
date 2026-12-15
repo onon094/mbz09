@@ -205,6 +205,28 @@ class PracticeSessionSummary:
 
 
 @dataclass(frozen=True)
+class PracticeQuotaResetItem:
+    """单个限额类型在重置前的已用次数。"""
+
+    session_type: str
+    used_before: int
+
+
+@dataclass(frozen=True)
+class PracticeQuotaResetResult:
+    """一次「重置学员今日次数」的结果。
+
+    重置不删除历史数据：`used_before` 是重置前计入限额的会话数，
+    重置后这些会话不再计入当日额度。
+    """
+
+    student_id: str
+    quota_date: str
+    reset_at: datetime
+    items: tuple[PracticeQuotaResetItem, ...]
+
+
+@dataclass(frozen=True)
 class AnswerDetail:
     """单题作答明细（FR-033 只读部分）。"""
 

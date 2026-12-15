@@ -90,3 +90,30 @@ class PracticeAnswer(Base):
             "grading_status IN ('pending','graded','manual_review')", name="grading_status"
         ),
     )
+
+
+class PracticeQuotaReset(Base):
+    """学员某天、某类型的限额已用次数被管理员清零的记录。
+
+    额度仍按 `practice_session` 的自然日条数计算；这里只保存本次重置时刻。
+    `self_practice` 统计额度时只计入 `started_at >= reset_at` 的会话，
+    因此重置不会删除或篡改历史题目、作答和练习记录。
+    """
+
+    __tablename__ = "practice_quota_reset"
+    #: 学员用户 ID，来自 sys_user.user_id（重置对象）。
+    student_id = mapped_column(
+        String(36), ForeignKey("sys_user.user_id"), primary_key=True
+    )
+    #: practice（自主练习）或 chapter_exam（章节考试）。
+    session_type = mapped_column(String(20), primary_key=True)
+    #: 限额自然日，按 Asia/Shanghai 计算，格式 YYYY-MM-DD。
+    quota_date = mapped_column(String(10), primary_key=True)
+    #: 本次重置时刻（UTC）；该时刻之前的会话不再计入当日限额。
+    reset_at = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    __table_args__ = (
+        CheckConstraint(
+            "session_type IN ('practice','chapter_exam')",
+            name="ck_practice_quota_reset_session_type",
+        ),
+    )

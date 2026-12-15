@@ -58,6 +58,7 @@ from ..application import (
     RebuildFaq,
     RebuildKnowledgeBase,
     ReplaceRolePermissions,
+    ResetPracticeQuota,
     ResetUserPassword,
     TokenUsage,
     TriggerIndexing,
@@ -85,6 +86,7 @@ from .dependencies import (
     LeadWriterDep,
     OperatorDep,
     PermissionsDep,
+    PracticeQuotaResetRepoDep,
     PracticeRepoDep,
     QuestionRepoDep,
     RbacRepoDep,
@@ -144,6 +146,8 @@ from .schemas import (
     PermissionItemOut,
     PermissionNodeOut,
     PermissionUpdateRequest,
+    PracticeQuotaResetItemOut,
+    PracticeQuotaResetOut,
     PracticeSessionItemOut,
     QuestionItemOut,
     ReplacePermissionsRequest,
@@ -301,6 +305,44 @@ async def list_questions(
     return page_payload(result, to_question_item)
 
 
+@router.post(
+    "/students/{student_id}/practice-quota/reset",
+    response_model=PracticeQuotaResetOut,
+    summary="重置学员今日自主练习与章节考试已用次数（保留历史记录）",
+)
+async def reset_practice_quota(
+    student_id: str,
+    granted: PermissionsDep,
+    operator_id: OperatorDep,
+    repo: PracticeQuotaResetRepoDep,
+    audit: AuditRepoDep,
+    uow: UowDep,
+) -> dict:
+    """把某学员今日自主练习和章节考试的已用次数清零，不删除历史题目和作答。"""
+    try:
+        result = await ResetPracticeQuota(repo, audit).execute(
+            granted=granted,
+            student_id=student_id,
+            operator_id=operator_id,
+        )
+        await uow.commit()
+    except AdminError as exc:
+        await uow.rollback()
+        raise translate(exc) from exc
+    return PracticeQuotaResetOut(
+        student_id=result.student_id,
+        quota_date=result.quota_date,
+        reset_at=result.reset_at,
+        items=[
+            PracticeQuotaResetItemOut(
+                session_type=item.session_type,
+                used_before=item.used_before,
+            )
+            for item in result.items
+        ],
+    ).model_dump()
+
+
 @router.get(
     "/documents",
     response_model=PageOut[DocumentItemOut],
@@ -423,6 +465,7 @@ async def upload_document(
     kb: TeachingKbDep,
     audit: AuditRepoDep,
     uow: UowDep,
+    config: ConfigDep,
     file: Annotated[UploadFile, File(description="仅支持 .md")],
     course_id: Annotated[str, Form(description="外部课程 ID")],
     title: Annotated[str | None, Form()] = None,
@@ -430,7 +473,7 @@ async def upload_document(
 ) -> dict:
     try:
         content = await file.read()
-        uploaded, rebuild = await UploadDocument(storage, kb).execute(
+        uploaded, rebuild = await UploadDocument(storage, kb, config).execute(
             granted=granted,
             course_id=course_id,
             filename=file.filename or "",
@@ -1212,5 +1255,8 @@ async def monitor_token_usage(
 # ---------------------------------------------------------------- 审计动作清单
 @router.get("/audit-logs/actions", response_model=list[str], summary="审计动作枚举（筛选下拉）")
 async def list_audit_actions(granted: PermissionsDep, repo: AuditRepoDep) -> list:
-    ensure_permission(granted, "admin:audit:read")
-    return await repo.list_actions()
+    try:
+        ensure_permission(granted, "admin:audit:read")
+        return await repo.list_actions()
+    except AdminError as exc:
+        raise translate(exc) from exc

@@ -21,8 +21,8 @@ if [ ! -f .env ]; then
 fi
 
 # 上线前置检查：缺后台产物或 Milvus root 密码时立即停止，避免半部署。
-if [ ! -s "frontend/admin(1)/admin/dist/index.html" ] || [ ! -d "frontend/admin(1)/admin/dist/assets" ]; then
-  echo "ERROR: 缺少管理后台构建产物 frontend/admin(1)/admin/dist，终止部署"
+if [ ! -s "admin/dist/index.html" ] || [ ! -d "admin/dist/assets" ]; then
+  echo "ERROR: 缺少管理后台构建产物 admin/dist，终止部署"
   exit 1
 fi
 if ! grep -Eq '^[[:space:]]*MILVUS_ROOT_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]#]{16,}' .env; then

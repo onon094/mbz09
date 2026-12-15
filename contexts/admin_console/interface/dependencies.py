@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -22,6 +23,7 @@ from ..infrastructure.faq_publisher import MarkdownFaqPublisher
 from ..infrastructure.faq_repository import SqlFaqRepository
 from ..infrastructure.indexing_adapter import UnavailableIndexingAdapter
 from ..infrastructure.lead_write_local import UnavailableLeadWriteAdapter
+from ..infrastructure.practice_quota_repository import SqlPracticeQuotaResetRepository
 from ..infrastructure.practice_repository import SqlPracticeReadRepository
 from ..infrastructure.question_repository import SqlQuestionReadRepository
 from ..infrastructure.rbac_repository import SqlRbacAdminRepository
@@ -34,7 +36,14 @@ from ..infrastructure.user_repository import SqlUserAdminRepository
 
 
 def get_admin_config() -> AdminConfig:
-    return DEFAULT_CONFIG
+    """合并运行期白名单覆盖值；让后台的“运行参数”保存后真正生效。"""
+    overrides = STORE.items()
+    changes: dict[str, int | float] = {}
+    if overrides.get("admin.max_upload_bytes") is not None:
+        changes["max_upload_bytes"] = int(overrides["admin.max_upload_bytes"])
+    if overrides.get("admin.rebuild_timeout_s") is not None:
+        changes["rebuild_timeout_s"] = float(overrides["admin.rebuild_timeout_s"])
+    return replace(DEFAULT_CONFIG, **changes) if changes else DEFAULT_CONFIG
 
 
 ConfigDep = Annotated[AdminConfig, Depends(get_admin_config)]
@@ -69,6 +78,12 @@ async def get_practice_repository(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> SqlPracticeReadRepository:
     return SqlPracticeReadRepository(session)
+
+
+async def get_practice_quota_repository(
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> SqlPracticeQuotaResetRepository:
+    return SqlPracticeQuotaResetRepository(session)
 
 
 async def get_unit_of_work(
@@ -199,6 +214,9 @@ ConversationRepoDep = Annotated[
 QuestionRepoDep = Annotated[SqlQuestionReadRepository, Depends(get_question_repository)]
 DocumentRepoDep = Annotated[SqlDocumentReadRepository, Depends(get_document_repository)]
 PracticeRepoDep = Annotated[SqlPracticeReadRepository, Depends(get_practice_repository)]
+PracticeQuotaResetRepoDep = Annotated[
+    SqlPracticeQuotaResetRepository, Depends(get_practice_quota_repository)
+]
 LeadWriterDep = Annotated[UnavailableLeadWriteAdapter, Depends(get_lead_writer)]
 IndexingDep = Annotated[UnavailableIndexingAdapter, Depends(get_indexing)]
 UowDep = Annotated[SqlUnitOfWork, Depends(get_unit_of_work)]

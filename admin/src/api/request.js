@@ -1,35 +1,53 @@
 import axios from 'axios'
 
+import { ADMIN_TOKEN_KEY } from '@/utils/constants'
+
+let unauthorizedHandler = null
+
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = handler
+}
+
 const request = axios.create({
   baseURL: import.meta.env.VITE_API_BASE || '/api/v1',
-  timeout: 60000,
-  withCredentials: true, // 免Token客服复用服务端访客Cookie
+  timeout: 30000,
+  withCredentials: true,
 })
 
-// 统一注入 token
 request.interceptors.request.use((config) => {
-  const token = localStorage.getItem('access_token')
+  const token = localStorage.getItem(ADMIN_TOKEN_KEY)
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })
 
-// 统一错误处理：后端错误体为 { code, message, request_id }
 request.interceptors.response.use(
-  (res) => res.data,
+  (response) => response.data,
   (error) => {
-    const payload = error.response?.data
-    if (error.response?.status === 401) {
-      localStorage.removeItem('access_token')
+    const response = error.response
+    const payload = response?.data
+    const status = response?.status
+    const requestUrl = error.config?.url || ''
+
+    if (
+      status === 401 &&
+      !requestUrl.includes('/auth/login') &&
+      !requestUrl.includes('/auth/logout')
+    ) {
+      localStorage.removeItem(ADMIN_TOKEN_KEY)
+      if (typeof unauthorizedHandler === 'function') unauthorizedHandler()
     }
+
     return Promise.reject({
       code: payload?.code || 'NETWORK_ERROR',
-      message: payload?.message || error.message,
+      message:
+        payload?.message ||
+        (error.code === 'ECONNABORTED' ? '请求超时，请稍后重试' : error.message) ||
+        '网络请求失败',
+      details: payload?.details,
       requestId: payload?.request_id,
-      status: error.response?.status,
+      status,
     })
   },
 )
 
 export default request
-
-export { request }

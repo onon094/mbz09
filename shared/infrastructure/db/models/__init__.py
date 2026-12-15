@@ -12,6 +12,7 @@ from shared.infrastructure.db.models.llm_usage import LlmTokenUsage
 from shared.infrastructure.db.models.practice import (
     PracticeAnswer,
     PracticeQuestion,
+    PracticeQuotaReset,
     PracticeSession,
 )
 from shared.infrastructure.db.models.sales import CrmLead, SalesFaq
@@ -26,6 +27,7 @@ __all__ = [
     "PracticeSession",
     "PracticeQuestion",
     "PracticeAnswer",
+    "PracticeQuotaReset",
     "CrmLead",
     "SalesFaq",
     "KnowledgeDocument",

@@ -24,6 +24,7 @@ from contexts.self_practice.domain.types import (
 from shared.infrastructure.db.models import (
     PracticeAnswer,
     PracticeQuestion,
+    PracticeQuotaReset,
     PracticeSession,
 )
 
@@ -358,6 +359,24 @@ class PracticeRepository:
             )
         )
         return int(total or 0)
+
+    async def quota_reset_at(
+        self, student_id: str, session_type: str, quota_date: str
+    ) -> datetime | None:
+        """取学员某日某类型最近一次限额重置时刻。
+
+        参数:
+            student_id: 学员 ID。
+            session_type: practice 或 chapter_exam。
+            quota_date: 限额自然日（Asia/Shanghai），格式 YYYY-MM-DD。
+
+        返回:
+            datetime | None: 重置时刻（UTC-aware）；没有重置记录返回 None。
+        """
+        row = await self.session.get(
+            PracticeQuotaReset, (student_id, session_type, quota_date)
+        )
+        return row.reset_at if row is not None else None
 
     async def list_sessions(
         self, student_id: str, session_type: str | None, offset: int, limit: int

@@ -26,7 +26,8 @@ def dictionary():
 #: v0.6 数据字典之后新增的表（由独立测试约束，不参与 98 列基线对照）
 #: - sales_faq：后台 FAQ 管理（v0.7）
 #: - llm_token_usage：LLM 用量明细，后台「token 用量」的数据源（v0.6 补充，迁移 0004）
-POST_V06_TABLES = {"sales_faq", "llm_token_usage"}
+#: - practice_quota_reset：后台重置学员每日练习/考试次数的标记（迁移 0005）
+POST_V06_TABLES = {"sales_faq", "llm_token_usage", "practice_quota_reset"}
 
 
 def test_all_98_columns_match_dictionary():
@@ -169,3 +170,24 @@ def test_sales_faq_table_shape():
     assert table.c.faq_id.type.length == 32
     assert isinstance(table.c.answer.type, Text)
     assert isinstance(table.c.created_at.type, UTCDateTime)
+
+
+def test_practice_quota_reset_table_shape():
+    """重置表只保存限额标记，不复制 practice 业务记录。"""
+    table = Base.metadata.tables["practice_quota_reset"]
+    assert set(table.columns.keys()) == {
+        "student_id",
+        "session_type",
+        "quota_date",
+        "reset_at",
+    }
+    assert list(table.primary_key.columns.keys()) == [
+        "student_id",
+        "session_type",
+        "quota_date",
+    ]
+    assert table.c.student_id.type.length == 36
+    assert table.c.session_type.type.length == 20
+    assert table.c.quota_date.type.length == 10
+    assert isinstance(table.c.reset_at.type, UTCDateTime)
+    assert {fk.column.table.name for fk in table.c.student_id.foreign_keys} == {"sys_user"}
