@@ -455,13 +455,15 @@ LLM_TIMEOUT=60
 LLM_MAX_RETRIES=2
 LLM_MAX_TOKENS=8192
 
-# ===== Redis / 缓存（单进程先用内存） =====
-REDIS_ENABLED=false
+# ===== Redis / 缓存（生产 compose 固定启用 Redis） =====
+# 平台 token 只保存在服务端缓存。启用 Redis 后，API 重建不会让所有用户
+# 在课程与练习页看到「平台登录状态已失效」；关闭时只能重新登录老师平台。
+REDIS_ENABLED=true
 REDIS_URL=redis://redis:6379/0
 REDIS_KEY_PREFIX=mbz
 REDIS_CONNECT_TIMEOUT=2
 REDIS_SOCKET_TIMEOUT=2
-CACHE_BACKEND=memory
+CACHE_BACKEND=redis
 CACHE_DEFAULT_TTL=300
 CACHE_MAX_ENTRIES=10000
 MEMORY_BACKEND=memory
@@ -691,7 +693,7 @@ curl -s http://127.0.0.1/api/v1/health/ready
 
 ```json
 {"status":"ok","app":"mabangzhi-ai-platform","version":"0.1.0","env":"prod"}
-{"status":"ready","checks":{"db":"ok","redis":"disabled"}}
+{"status":"ready","checks":{"db":"ok","redis":"ok"}}
 ```
 
 ### 8.8 首次启用智能助教知识库

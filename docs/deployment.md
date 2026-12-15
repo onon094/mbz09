@@ -41,7 +41,7 @@ MySQL使用mysql+asyncmy://，不能把同步PyMySQL当当前驱动替代。Post
 
 当前可配置MILVUS_URI/TOKEN/TIMEOUT、REDIS_ENABLED/URL/KEY_PREFIX、CACHE_BACKEND/MEMORY_BACKEND、COURSE_API_BASE_URL/TIMEOUT、LLM_*与HTTP_*等，详见模板。EMBEDDING_*/RERANK_*九项目前只是命名候选，Settings尚未定义；公共配置发布前不能以.env填值宣称已接通。
 
-老师平台token与本站JWT分离，外部认证须服务端验证并映射本地用户；不把外部Token转发到模型、封面OSS。退出清客户端Token不等于服务端立即撤销，refresh/logout策略待明确，不向前端承诺未实现能力。
+老师平台token与本站JWT分离，外部认证须服务端验证并映射本地用户；不把外部Token转发到模型、封面OSS。平台token只保存在服务端缓存，生产Compose启用Redis并持久化，以避免API重建后所有用户必须重新登录老师平台；内存模式重启会丢失，仅适合本地开发。退出清客户端Token不等于服务端立即撤销，refresh/logout策略待明确，不向前端承诺未实现能力。
 
 ## 4. 封面代理（部署待办，非本轮已实施）
 

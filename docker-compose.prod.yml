@@ -1,6 +1,6 @@
-# 生产 Docker Compose：Nginx + FastAPI + MySQL 8。
+# 生产 Docker Compose：Nginx + FastAPI + MySQL 8 + Redis。
 # 用法：docker compose -f docker-compose.prod.yml up -d
-# 说明：MySQL 和 API 都不向宿主机发布端口，只有 Nginx 暴露 80。
+# 说明：MySQL、Redis 和 API 都不向宿主机发布端口，只有 Nginx 暴露 80。
 
 name: mbz
 
@@ -34,6 +34,32 @@ services:
     networks:
       - mbz_net
 
+  redis:
+    image: redis:7-alpine
+    container_name: mbz-redis
+    restart: unless-stopped
+    # 平台 token、登录限流等缓存必须跨代码发布和容器重建保留；
+    # 否则每次重建 API 都等于让所有已登录用户重新登录老师平台。
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test:
+        - CMD
+        - redis-cli
+        - ping
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - mbz_net
+
   api:
     build:
       context: .
@@ -47,8 +73,15 @@ services:
     environment:
       # 容器内用服务名 mysql；密码只从 .env 的 MYSQL_APP_PASSWORD 取，避免两处不一致。
       DATABASE_URL: mysql+asyncmy://mbz_app:${MYSQL_APP_PASSWORD}@mysql:3306/mbz?charset=utf8mb4
+      # 生产显式覆盖仅为本地开发准备的 .env 内存缓存配置。
+      # 平台 token 只存在服务端缓存；用内存会在 API 重建时丢失。
+      REDIS_ENABLED: "true"
+      CACHE_BACKEND: redis
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       mysql:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
       # 智能助教 Milvus Lite 向量库（MILVUS_URI=./data/vector.db）必须跨容器重建保留。
@@ -89,6 +122,7 @@ services:
 volumes:
   mysql_data:
   api_data:
+  redis_data:
 
 networks:
   mbz_net:

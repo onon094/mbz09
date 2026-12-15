@@ -180,6 +180,96 @@ async def test_platform_login_and_courses_are_scoped_to_the_current_account():
             assert (await client.get("auth/me", headers=sessions["a"])).status_code == 200
 
 
+async def test_platform_token_survives_api_restart_when_redis_cache_is_enabled(tmp_path, monkeypatch):
+    """Redis 缓存必须跨 API 进程重建保留平台凭证，否则发布一次就要全员重新登录。"""
+    import fakeredis
+    import fakeredis.aioredis
+
+    import api.main as main
+
+    redis_server = fakeredis.FakeServer()
+
+    def create_redis_client(_settings):
+        # 同一个 FakeServer 模拟同一台 Redis；每个 API 进程各自持有客户端。
+        return fakeredis.aioredis.FakeRedis(server=redis_server, decode_responses=True)
+
+    monkeypatch.setattr(main, "create_redis", create_redis_client)
+
+    class Platform:
+        def __init__(self) -> None:
+            self.course_tokens: list[str] = []
+
+        async def get(self, url, *, headers):
+            assert url.endswith("/getMemberInfo")
+            assert headers["token"] == "platform-restart"
+            return {
+                "code": 20000,
+                "data": {
+                    "userInfo": {
+                        "id": "restart-user",
+                        "nickname": "重启测试用户",
+                        "mobile": "13900000000",
+                    }
+                },
+            }
+
+        async def post(self, url, *, headers=None, json=None):
+            if url.endswith("/member/login"):
+                return {"code": 20000, "data": {"token": "platform-restart"}}
+            assert "/getUsersCourseList/" in url
+            self.course_tokens.append(headers["token"])
+            return {
+                "code": 20000,
+                "data": {
+                    "items": [{"courseId": "restart-course", "title": "重启后仍可读的课程"}],
+                    "current": 1,
+                    "size": 12,
+                    "total": 1,
+                },
+            }
+
+    database_url = f"sqlite+aiosqlite:///{(tmp_path / 'platform-token.db').as_posix()}"
+    settings = Settings(
+        _env_file=None,
+        database_url=database_url,
+        jwt_secret_key=KEY,
+        platform_api_base_url="https://platform.test",
+        redis_enabled=True,
+        cache_backend="redis",
+    )
+
+    first_app = create_app(settings)
+    async with first_app.router.lifespan_context(first_app):
+        async with first_app.state.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        first_app.state.http = Platform()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=first_app), base_url="http://test"
+        ) as client:
+            login = await client.post(
+                "/api/v1/auth/login",
+                json={"mobile": "13900000000", "password": "platform-password"},
+            )
+            assert login.status_code == 200
+            assert "platform-restart" not in login.text
+            access_token = login.json()["access_token"]
+
+    second_app = create_app(settings)
+    second_platform = Platform()
+    async with second_app.router.lifespan_context(second_app):
+        second_app.state.http = second_platform
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=second_app), base_url="http://test"
+        ) as client:
+            courses = await client.get(
+                "/api/v1/learning/courses",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            assert courses.status_code == 200
+            assert courses.json()["items"][0]["id"] == "restart-course"
+
+    assert second_platform.course_tokens == ["platform-restart"]
+
 
 def test_platform_direct_origin_is_only_for_windows_dev_without_explicit_proxy(monkeypatch):
     for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
