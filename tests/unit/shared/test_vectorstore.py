@@ -1,3 +1,6 @@
+import os
+import sys
+import types
 from unittest.mock import Mock
 
 import pytest
@@ -51,3 +54,33 @@ def test_close_failure_is_safe(tmp_path):
         connection.close()
     assert "private-token" not in str(error.value)
     connection.close()  # 幂等关闭，不重新抛同一个已释放引用的错误。
+
+
+def test_local_uri_import_does_not_expose_path_to_pymilvus(tmp_path, monkeypatch):
+    """pymilvus 导入时不能看到项目里的本地 .db 路径，否则默认连接校验直接失败。"""
+    seen = {}
+
+    class FakeMilvusClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    fake_module = types.ModuleType("pymilvus")
+
+    def fake_getattr(name):
+        if name == "MilvusClient":
+            seen["uri_at_import"] = os.environ.get("MILVUS_URI")
+            return FakeMilvusClient
+        raise AttributeError(name)
+
+    fake_module.__getattr__ = fake_getattr
+    monkeypatch.setitem(sys.modules, "pymilvus", fake_module)
+    monkeypatch.setenv("MILVUS_URI", "./data/vector.db")
+
+    connection = MilvusConnection(
+        Settings(_env_file=None, milvus_uri=str(tmp_path / "v.db"))
+    )
+    client = connection.get_client()
+
+    assert seen["uri_at_import"] == "http://127.0.0.1:19530"
+    assert client.kwargs["uri"] == str((tmp_path / "v.db").resolve())
+    assert os.environ["MILVUS_URI"] == "./data/vector.db"

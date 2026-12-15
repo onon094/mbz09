@@ -1,6 +1,6 @@
-# 生产 Docker Compose：Nginx + FastAPI + MySQL 8。
+# 生产 Docker Compose：Nginx + FastAPI + MySQL 8 + Redis + 轻量 Milvus Lite（持久化卷）。
 # 用法：docker compose -f docker-compose.prod.yml up -d
-# 说明：MySQL 和 API 都不向宿主机发布端口，只有 Nginx 暴露 80。
+# 说明：MySQL、Redis 和 API 都不向宿主机发布端口，只有 Nginx 暴露 80（学员端）和 5180（管理后台）。
 
 name: mbz
 
@@ -34,6 +34,31 @@ services:
     networks:
       - mbz_net
 
+  redis:
+    image: redis:7-alpine
+    container_name: mbz-redis
+    restart: unless-stopped
+    # 平台 token、登录限流等缓存跨代码发布和容器重建保留，避免每次更新重登。
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test:
+        - CMD
+        - redis-cli
+        - ping
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - mbz_net
+
   api:
     build:
       context: .
@@ -47,12 +72,18 @@ services:
     environment:
       # 容器内用服务名 mysql；密码只从 .env 的 MYSQL_APP_PASSWORD 取，避免两处不一致。
       DATABASE_URL: mysql+asyncmy://mbz_app:${MYSQL_APP_PASSWORD}@mysql:3306/mbz?charset=utf8mb4
+      # 生产显式覆盖仅为本地开发准备的 .env 内存缓存配置，持久化平台 token 与限流状态。
+      REDIS_ENABLED: "true"
+      CACHE_BACKEND: redis
+      REDIS_URL: redis://redis:6379/0
     volumes:
       - ./data:/app/data
       - ./uploads:/app/uploads
       - ./docs:/app/docs
     depends_on:
       mysql:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     expose:
       - "8000"
@@ -75,10 +106,21 @@ services:
       dockerfile: deploy/frontend.Dockerfile
       args:
         NPM_REGISTRY: https://registry.npmmirror.com
+        # 主站“管理后台”入口的目标地址；按公网 IP/域名通过 MBZ_ADMIN_URL 覆盖。
+        ADMIN_URL: "${MBZ_ADMIN_URL:-http://8.146.239.11:5180/}"
     container_name: mbz-web
     restart: unless-stopped
     ports:
       - "80:80"
+      - "5180:5180"
+    volumes:
+      # 新管理后台是独立构建产物，由 nginx.prod.conf 的 5180 端口单独托管。
+      - type: bind
+        source: ./admin/dist
+        target: /srv/admin
+        read_only: true
+        bind:
+          create_host_path: false
     # 让 web 容器访问宿主机上的 Gitee WebHook 接收器（127.0.0.1:9000 所在宿主机）。
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -89,6 +131,7 @@ services:
 
 volumes:
   mysql_data:
+  redis_data:
 
 networks:
   mbz_net:

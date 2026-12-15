@@ -128,6 +128,7 @@ function cssEscape(value) {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   height: 100%;
   border-left: 1px solid var(--border);
   background: var(--surface);

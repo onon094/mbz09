@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from ..domain.error import InvalidFilterError
 from ..infrastructure.runtime_store import EDITABLE_KEYS, READONLY_KEYS
 from .authorize import PERM_CONFIG_READ, PERM_CONFIG_WRITE, PERM_MONITOR_READ, ensure_permission
+from .config import AdminConfig
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +51,13 @@ class GetRuntimeConfig:
 
     def _view(self) -> dict:
         current = self._store.items()
+        admin_config = AdminConfig()
         defaults = {
-            "admin.max_upload_bytes": getattr(self._settings, "admin_max_upload_bytes", None),
-            "admin.rebuild_timeout_s": None,
+            "admin.max_upload_bytes": int(
+                getattr(self._settings, "admin_max_upload_bytes", None)
+                or admin_config.max_upload_bytes
+            ),
+            "admin.rebuild_timeout_s": int(admin_config.rebuild_timeout_s),
         }
         editable = []
         for key, meta in EDITABLE_KEYS.items():
@@ -69,7 +74,7 @@ class GetRuntimeConfig:
             )
 
         readonly = []
-        for name, label, secret in READONLY_KEYS:
+        for name, label, secret, description in READONLY_KEYS:
             value = getattr(self._settings, name, None)
             text = "" if value is None else str(value)
             if secret and text:
@@ -77,7 +82,13 @@ class GetRuntimeConfig:
             # 环境变量名由字段名大写推导（pydantic-settings 的默认映射），
             # 前端「环境变量」列直接展示，少了这个字段页面会崩。
             readonly.append(
-                {"key": name.upper(), "label": label, "value": text, "secret": secret}
+                {
+                    "key": name.upper(),
+                    "label": label,
+                    "value": text,
+                    "secret": secret,
+                    "description": description,
+                }
             )
 
         return {

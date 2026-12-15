@@ -20,6 +20,16 @@ if [ ! -f .env ]; then
   exit 1
 fi
 
+# 上线前置检查：缺后台产物或 Milvus root 密码时立即停止，避免半部署。
+if [ ! -s "admin/dist/index.html" ] || [ ! -d "admin/dist/assets" ]; then
+  echo "ERROR: 缺少管理后台构建产物 admin/dist，终止部署"
+  exit 1
+fi
+if ! grep -Eq '^[[:space:]]*MILVUS_ROOT_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]#]{16,}' .env; then
+  echo "ERROR: 请在 $APP_DIR/.env 设置至少 16 位的 MILVUS_ROOT_PASSWORD（建议 openssl rand -hex 24），终止部署"
+  exit 1
+fi
+
 if [ ! -x /opt/mbz/backup/backup.sh ]; then
   echo "ERROR: /opt/mbz/backup/backup.sh 不存在或不可执行，终止部署"
   exit 1

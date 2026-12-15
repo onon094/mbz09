@@ -7,6 +7,35 @@ from threading import Lock
 
 from shared.common.exception.errors import ExternalServiceError
 
+_PYMILVUS_IMPORT_URI = "http://127.0.0.1:19530"
+
+
+def _import_milvus_client(*, local_uri: bool):
+    """导入 MilvusClient，避免本地 .db 路径被 pymilvus 的默认连接校验拒绝。
+
+    pymilvus 3.0.4 在导入时用 Config.MILVUS_URI 校验默认连接，只接受 HTTP(S) URL；
+    项目为了使用 Milvus Lite，把同名环境变量 MILVUS_URI 设为本地 .db 路径。
+    Docker 的 env_file 会把该路径导出到进程环境，导致导入阶段直接抛
+    ConnectionConfigException。这里只在导入期间临时换成合法占位 URL
+    （python-dotenv 不覆盖已存在的环境变量），导入后恢复原值；实际本地 URI
+    仍由 MilvusClient(uri=...) 显式传入。
+    """
+    if not local_uri:
+        from pymilvus import MilvusClient
+
+        return MilvusClient
+
+    previous_uri = os.environ.get("MILVUS_URI")
+    os.environ["MILVUS_URI"] = _PYMILVUS_IMPORT_URI
+    try:
+        from pymilvus import MilvusClient
+    finally:
+        if previous_uri is None:
+            os.environ.pop("MILVUS_URI", None)
+        else:
+            os.environ["MILVUS_URI"] = previous_uri
+    return MilvusClient
+
 
 class VectorStoreError(ExternalServiceError):
     message = "向量数据库暂时不可用"
@@ -32,25 +61,13 @@ class MilvusConnection:
                 path = Path(uri).expanduser().resolve()
                 path.parent.mkdir(parents=True, exist_ok=True)
                 uri = str(path)
+            local_uri = not uri.startswith(("http://", "https://"))
             factory = self._factory
             if factory is None:
-                # pymilvus 导入会按远程 HTTP URL 校验 env 中的 MILVUS_URI，
-                # Docker env_file 注入本地路径（如 ./data/vector.db）时需临时隔离。
-                raw_env_uri = os.environ.get("MILVUS_URI", "")
-                masked_env_uri = (
-                    os.environ.pop("MILVUS_URI", None)
-                    if raw_env_uri and not raw_env_uri.startswith(("http://", "https://"))
-                    else None
-                )
                 try:
-                    from pymilvus import MilvusClient
-
-                    factory = MilvusClient
+                    factory = _import_milvus_client(local_uri=local_uri)
                 except ImportError as exc:
                     raise VectorStoreError("请安装项目 vector 可选依赖") from exc
-                finally:
-                    if masked_env_uri is not None:
-                        os.environ["MILVUS_URI"] = masked_env_uri
             try:
                 self._client = factory(
                     uri=uri,
@@ -59,7 +76,7 @@ class MilvusConnection:
                 )
             except Exception as exc:
                 raise VectorStoreError("Milvus 连接失败；请检查运行环境及配置") from exc
-            if self._factory is None and not uri.startswith(("http://", "https://")):
+            if self._factory is None and local_uri:
                 self._local_uri = uri
             return self._client
 

@@ -48,6 +48,36 @@ def test_milvus_uri_is_masked_but_key_visible():
     assert "19530" not in milvus["value"]
 
 
+def test_readonly_items_described_and_editable_defaults_filled():
+    # 新后台「系统配置」页读 description、并把 editable.value 作为数字输入初值；
+    # 缺说明会空一列，缺默认值会被前端 Number(null)=0 送进后端范围校验。
+    view = GetRuntimeConfig(_Store(), _Settings(), "x.json").view()
+
+    assert all(item["description"] for item in view["readonly"])
+    values = {item["key"]: item["value"] for item in view["editable"]}
+    assert values["admin.max_upload_bytes"] == 10485760
+    assert isinstance(values["admin.rebuild_timeout_s"], int)
+
+
+def test_admin_config_merges_runtime_overrides(monkeypatch, tmp_path):
+    from contexts.admin_console.infrastructure.runtime_store import STORE
+    from contexts.admin_console.interface.dependencies import get_admin_config
+
+    monkeypatch.setattr(STORE, "_path", tmp_path / "runtime.json")
+    monkeypatch.setattr(STORE, "_data", None)
+    STORE.set_items(
+        {
+            "admin.max_upload_bytes": 2048,
+            "admin.rebuild_timeout_s": 15,
+        }
+    )
+
+    config = get_admin_config()
+
+    assert config.max_upload_bytes == 2048
+    assert config.rebuild_timeout_s == 15
+
+
 class _UsageRepo:
     def __init__(self, rows=None, *, error: Exception | None = None) -> None:
         self._rows = rows or []

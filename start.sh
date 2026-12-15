@@ -42,7 +42,7 @@ case "$action" in
     exit 0 ;;
 esac
 
-admin='frontend/admin(1)/admin/dist'
+admin='admin/dist'
 for file in "$admin/index.html" frontend/src/main.js frontend/package.json frontend/package-lock.json \
             api/main.py deploy/cloud.Dockerfile .dockerignore \
             deploy/cloud-admin.conf deploy/nginx.conf deploy/cloud.yml; do

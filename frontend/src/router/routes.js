@@ -76,7 +76,8 @@ export const studentRoutes = [
     path: '/teaching',
     name: 'teaching',
     component: TeachingView,
-    meta: { title: '智能助教', layout: LAYOUT.STUDENT, requiresAuth: true },
+    // 满屏工作台：页面本身不滚动，不渲染站点页脚，避免底部留白和整页滚动。
+    meta: { title: '智能助教', layout: LAYOUT.STUDENT, requiresAuth: true, hideFooter: true },
   },
   {
     // 旧侧边栏入口：直接进开始练习，少一次点击（需求 4.1）。

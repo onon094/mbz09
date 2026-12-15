@@ -9,7 +9,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.infrastructure.db.models import PracticeQuestion
+from shared.infrastructure.db.models import PracticeQuestion, PracticeSession
 
 from ..domain.models import QuestionSummary
 
@@ -40,25 +40,57 @@ class SqlQuestionReadRepository:
             )
         ).scalar_one()
 
+        # 题目是按练习逐次生成的，管理端需要课程/练习类型等上下文；
+        # 用外连接避免历史脏数据因缺少会话而被列表整体隐藏。
         stmt = (
-            select(PracticeQuestion)
+            select(
+                PracticeQuestion,
+                PracticeSession.course_id,
+                PracticeSession.course_title,
+                PracticeSession.student_id,
+                PracticeSession.session_type,
+                PracticeSession.submitted_at,
+            )
+            .outerjoin(
+                PracticeSession,
+                PracticeSession.practice_id == PracticeQuestion.practice_id,
+            )
             .where(*conditions)
-            .order_by(PracticeQuestion.created_at.desc())
+            .order_by(
+                PracticeQuestion.created_at.desc(),
+                PracticeQuestion.sort_order.asc(),
+            )
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
-        rows = (await self._session.execute(stmt)).scalars().all()
+        rows = (await self._session.execute(stmt)).all()
         items = [
             QuestionSummary(
-                question_id=row.question_id,
-                practice_id=row.practice_id,
-                video_id=row.video_id,
-                chapter_id=row.chapter_id,
-                question_type=row.question_type,
-                status=row.status,
-                full_score=float(row.full_score),
-                created_at=row.created_at,
+                question_id=question.question_id,
+                practice_id=question.practice_id,
+                video_id=question.video_id,
+                chapter_id=question.chapter_id,
+                question_type=question.question_type,
+                status=question.status,
+                full_score=float(question.full_score),
+                created_at=question.created_at,
+                sort_order=question.sort_order,
+                course_id=course_id,
+                course_title=course_title,
+                student_id=student_id,
+                session_type=session_type,
+                submitted_at=submitted_at,
+                content=dict(question.content or {}),
+                reference_answer=dict(question.reference_answer or {}),
+                explanation=question.explanation,
             )
-            for row in rows
+            for (
+                question,
+                course_id,
+                course_title,
+                student_id,
+                session_type,
+                submitted_at,
+            ) in rows
         ]
         return items, int(total or 0)

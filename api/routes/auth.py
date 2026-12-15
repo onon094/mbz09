@@ -241,6 +241,20 @@ async def local_login(body: LoginBody, db) -> SysUser:
     return user
 
 
+async def _has_local_password_account(body: LoginBody, db) -> bool:
+    """判断输入标识是否对应一个可用的本站口令账号。
+
+    只有在确实存在本站应急账号时，平台登录失败才尝试本地回退；
+    否则必须把平台给出的原始错误（账号不存在、密码错误、平台暂不可达等）
+    返回给用户，不能让本地回退再改写成「账号或密码不正确」。
+    """
+    identifier = body.username or body.mobile
+    if not identifier:
+        return False
+    user = await db.scalar(select(SysUser).where(SysUser.username == identifier))
+    return user is not None and user.status == "active" and bool(user.password_hash)
+
+
 async def _cache_platform_credentials(request: Request, user_id: str, token: str, info: dict):
     """把平台 token 与资料放进服务端缓存（按用户），供 /learning/* 代理使用。"""
     settings = request.app.state.settings
@@ -283,14 +297,14 @@ async def login(body: LoginBody, request: Request, db: Annotated[object, Depends
     try:
         user, platform_token, info = await platform_login(request, body, db)
     except AuthenticationError as platform_exc:
-        if settings.local_login_enabled:
+        if settings.local_login_enabled and await _has_local_password_account(body, db):
             user = await local_login(body, db)
             await db.commit()
             return {**token_result(settings, user.user_id), "user": await identity_payload(db, user)}
         raise platform_exc
     except Exception:
         logger.warning("老师平台登录不可达", exc_info=True)
-        if settings.local_login_enabled:
+        if settings.local_login_enabled and await _has_local_password_account(body, db):
             user = await local_login(body, db)
             await db.commit()
             return {**token_result(settings, user.user_id), "user": await identity_payload(db, user)}

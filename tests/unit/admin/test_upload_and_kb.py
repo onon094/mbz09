@@ -23,6 +23,7 @@ from contexts.admin_console.infrastructure.document_storage import (
     sanitize_course_id,
     sanitize_filename,
 )
+from contexts.admin_console.interface.schemas import KbStatusOut
 
 CONFIG = AdminConfig(max_upload_bytes=1024)
 
@@ -182,6 +183,20 @@ def test_kb_status_missing_fields_default_to_zero() -> None:
     )
     assert status.total_documents == 0
     assert status.is_rebuilding is False
+
+
+def test_kb_status_response_exposes_source_available() -> None:
+    # 新后台课件页用 source_available 判断是否展示知识库指标卡；缺失时永远只显示「暂无数据源」。
+    response = KbStatusOut(
+        is_rebuilding=False,
+        total_documents=0,
+        ready_documents=0,
+        indexing_documents=0,
+        failed_documents=0,
+        pending_documents=0,
+        total_chunks=0,
+    )
+    assert response.model_dump()["source_available"] is True
 
 
 # ---------------------------------------------------------------- 重建

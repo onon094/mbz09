@@ -33,7 +33,7 @@ from shared.infrastructure.web.dependencies import (
 # 课程数据源开关：
 #   True  = 用本地假数据（MockCourseCatalogAdapter，读 data/mock_courses.json，开发/演示用）
 #   False = 调真实外部接口（CourseApiAdapter，联调/上线用，需接口负责人先确认参数）
-USE_FAKE_COURSE_API = True
+USE_FAKE_COURSE_API = False
 
 # FAQ 检索开关：
 #   True  = 向量检索（VectorFaqRetriever，用 embedding 做余弦相似度召回；缺配置/失败时自动降级）

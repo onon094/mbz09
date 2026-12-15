@@ -99,6 +99,14 @@ describe('路由表（按使用场景划分）', () => {
     })
   })
 
+  it('智能助教是满屏工作台，不渲染站点页脚', () => {
+    const teaching = routes.find((route) => route.name === 'teaching')
+
+    expect(teaching.meta.hideFooter).toBe(true)
+    // 其他学员页继续保留公共页脚
+    expect(routes.find((route) => route.name === 'home').meta.hideFooter).toBeUndefined()
+  })
+
   it('/practice 只做重定向，保留旧侧边栏入口可用', () => {
     const entry = routes.find((route) => route.name === 'practice')
 

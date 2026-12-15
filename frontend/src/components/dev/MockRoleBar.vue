@@ -26,7 +26,7 @@ function pick(role) {
     return
   }
   auth.applyMockLogin(role)
-  router.push(role === ROLE.STUDENT ? { name: 'home' } : { name: 'admin-dashboard' })
+  router.push({ name: 'home' })
 }
 </script>
 
