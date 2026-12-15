@@ -1,6 +1,7 @@
 """Milvus Lite / 远程 Milvus 的唯一按需连接入口，不定义业务 Collection。"""
 
 import asyncio
+import os
 from pathlib import Path
 from threading import Lock
 
@@ -33,12 +34,23 @@ class MilvusConnection:
                 uri = str(path)
             factory = self._factory
             if factory is None:
+                # pymilvus 导入会按远程 HTTP URL 校验 env 中的 MILVUS_URI，
+                # Docker env_file 注入本地路径（如 ./data/vector.db）时需临时隔离。
+                raw_env_uri = os.environ.get("MILVUS_URI", "")
+                masked_env_uri = (
+                    os.environ.pop("MILVUS_URI", None)
+                    if raw_env_uri and not raw_env_uri.startswith(("http://", "https://"))
+                    else None
+                )
                 try:
                     from pymilvus import MilvusClient
 
                     factory = MilvusClient
                 except ImportError as exc:
                     raise VectorStoreError("请安装项目 vector 可选依赖") from exc
+                finally:
+                    if masked_env_uri is not None:
+                        os.environ["MILVUS_URI"] = masked_env_uri
             try:
                 self._client = factory(
                     uri=uri,

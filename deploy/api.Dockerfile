@@ -12,6 +12,9 @@ WORKDIR /app
 # 国内服务器构建时传入 https://mirrors.aliyun.com/pypi/simple/
 ARG PIP_INDEX_URL=https://pypi.org/simple
 
+# faiss-cpu / milvus-lite 运行必需的 OpenMP 运行时库
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt requirements-vector.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-vector.txt -i "$PIP_INDEX_URL"
 
