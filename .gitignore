@@ -4,7 +4,7 @@ __pycache__/
 *.egg-info/
 .eggs/
 build/
-dist/
+/dist/
 .venv/
 venv/
 env/
@@ -29,7 +29,8 @@ api-front-dev/
 # 否则新增的前端源码（如 views/AdminPortalView.vue）无法 git add 入库。
 frontend/dist/
 frontend/.vite/
-frontend/admin(1)/admin/dist/
+# admin 后台只有编译产物 dist（源码不在本仓库），需将 dist 提交入库以便云端部署运行；
+# 仅忽略其依赖 node_modules。
 frontend/admin(1)/admin/node_modules/
 *.tsbuildinfo
 
