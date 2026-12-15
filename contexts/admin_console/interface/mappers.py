@@ -18,6 +18,10 @@ from ..domain.models import (
     QuestionSummary,
     RoleSummary,
 )
+from .question_display import (
+    render_question_text,
+    render_reference_answer_text,
+)
 from .schemas import (
     AnswerDetailOut,
     AuditLogOut,
@@ -132,6 +136,19 @@ def to_question_item(model: QuestionSummary) -> QuestionItemOut:
         status=model.status,
         full_score=model.full_score,
         created_at=model.created_at,
+        sort_order=model.sort_order,
+        course_id=model.course_id,
+        course_title=model.course_title,
+        student_id=model.student_id,
+        session_type=model.session_type,
+        submitted_at=model.submitted_at,
+        content=model.content,
+        reference_answer=model.reference_answer,
+        explanation=model.explanation,
+        question_text=render_question_text(model.question_type, model.content),
+        reference_answer_text=render_reference_answer_text(
+            model.question_type, model.reference_answer
+        ),
     )
 
 

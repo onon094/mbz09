@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 #: 线索状态，与 crm_lead 的 CheckConstraint 一致
 LeadStatus = ("new", "contacted", "converted", "closed")
@@ -141,7 +142,11 @@ class ConversationDetail:
 
 @dataclass(frozen=True)
 class QuestionSummary:
-    """题目列表项（只读）。"""
+    """题目只读投影：含题干、参考答案与所属练习上下文。
+
+    练习按学员逐次生成，题目本身不含学员姓名；管理端通过 practice_id
+    关联 practice_session，展示课程、练习类型和提交时间。
+    """
 
     question_id: str
     practice_id: str
@@ -151,6 +156,17 @@ class QuestionSummary:
     status: str
     full_score: float
     created_at: datetime
+    # 以下为 2026-12-15 后台题目详情展示新增。给默认值是为了兼容
+    # 旧调用方与测试夹具；实际 SQL 查询会填充全部字段。
+    sort_order: int = 0
+    course_id: str | None = None
+    course_title: str | None = None
+    student_id: str | None = None
+    session_type: str | None = None
+    submitted_at: datetime | None = None
+    content: dict[str, Any] = field(default_factory=dict)
+    reference_answer: dict[str, Any] = field(default_factory=dict)
+    explanation: str | None = None
 
 
 @dataclass(frozen=True)

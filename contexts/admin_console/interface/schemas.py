@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Generic, Literal, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, field_serializer
 
@@ -146,10 +146,24 @@ class QuestionItemOut(BaseModel):
     status: str
     full_score: float
     created_at: datetime
+    # 练习上下文：题目按学员逐次生成，便于后台按课程/来源辨认。
+    sort_order: int = 0
+    course_id: str | None = None
+    course_title: str | None = None
+    student_id: str | None = None
+    session_type: str | None = None
+    submitted_at: datetime | None = None
+    # 原始结构供后续结构化消费；question_text / reference_answer_text
+    # 为后台列表直接展示用的可读文本。
+    content: dict[str, Any] = Field(default_factory=dict)
+    reference_answer: dict[str, Any] = Field(default_factory=dict)
+    explanation: str | None = None
+    question_text: str = ""
+    reference_answer_text: str = ""
 
-    @field_serializer("created_at")
-    def _ser_time(self, value: datetime) -> str:
-        return iso_z(value) or ""
+    @field_serializer("created_at", "submitted_at")
+    def _ser_time(self, value: datetime | None) -> str | None:
+        return iso_z(value)
 
 
 # ---------------------------------------------------------------- 课件文档（FR-030 只读）

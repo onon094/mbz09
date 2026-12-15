@@ -275,6 +275,27 @@ docker compose -f docker-compose.prod.yml up -d --build web
 
 后台的接口请求走 `http://<公网IP>:5180/api/...`，由 Nginx 转发给 API；不应直接访问 8000 端口。
 
+### 7.4 查看 AI 生成的题目与参考答案
+
+进入后台“教学分析 → 题目查看”后，点击题目行左侧箭头即可展开查看：
+
+- 完整题干：选择题包含 A–D 选项，代码题附带代码块；
+- 参考答案：不定项选择题转换为选项字母，代码题按空列出，论述/场景题显示参考文本与评分要点；
+- 解析；
+- 列表同时显示课程、来源（自主练习/章节考试）和中文题型，便于教研按课程辨认。
+
+接口仍是 `GET /api/v1/admin/questions`，权限码不变，为 `admin:question:read`。响应在原有字段基础上增加：
+
+- `question_text`、`reference_answer_text`：供后台直接展示的可读文本；
+- `content`、`reference_answer`、`explanation`：原始题目、答案与解析；
+- `sort_order`、`course_id`、`course_title`、`student_id`、`session_type`、`submitted_at`：练习上下文。
+
+注意：
+
+- 这里展示的是生成时保存的**参考答案**；学员实际作答在 `practice_answer`，当前后台“题目查看”页不展示作答明细。
+- 当前仓库只有管理后台编译产物（`frontend/admin(1)/admin/dist`），没有后台前端源码；本次页面改动直接落在 `List-CAxt95HG.js`。后续如果用完整源码重新构建后台，需要把同一展示逻辑合并回源码，否则会被覆盖。
+- 后台静态资源使用 30 天 immutable 缓存。部署后若仍看到没有题干/答案的旧页面，按 Ctrl+F5 强制刷新一次。
+
 ## 8. 安全与运维注意事项
 
 - 管理后台现在是 HTTP 公网入口，登录密码在链路上是明文。仅用于内部验收时，请至少限制安全组来源 IP；给真实用户使用前，按旧手册第 12 章绑域名并启用 HTTPS。
@@ -297,6 +318,7 @@ docker compose -f docker-compose.prod.yml up -d --build web
 | 5180 打不开 | 安全组/系统防火墙是否放行 5180；`docker compose ps` 是否有 `mbz-web`；`docker compose logs web` 是否有 Nginx 配置错误 |
 | 5180 打开是空白/404 | 后台产物未挂载到 `/srv/admin`，检查产物目录和 `web` 容器的挂载 |
 | 后台接口 403 | 没执行 `seed_rbac`、账号手机号不在 `PLATFORM_ADMIN_MOBILES`，或没重建 API |
+| 题目查看仍是旧表格、没有题干/参考答案 | 后台静态资源有缓存，先用 Ctrl+F5 强刷；确认 API 已重建到包含 `question_text` 的版本 |
 | Milvus 连接失败 | 看 `milvus`、`api` 日志；确认 `.env` 中 root 密码和第 4 节一致；首次启动是否用了旧的 root 密码 |
 | `mbz-milvus` 反复重启/OOM | 检查 `free -h`、`docker stats`；升级内存或把 Milvus 拆出去 |
 | 灌库全部 skipped | 使用 `scripts.build_teaching_kb --force` |
