@@ -48,6 +48,7 @@ describe('整页渲染冒烟（公开页 / 个人主页 / 后台 / 登录）', (
     expect(nav.text()).not.toContain('AI 练习')
     expect(nav.text()).not.toContain('学情分析')
     expect(wrapper.text()).toContain('智能教育平台')
+    expect(wrapper.find('footer.ftr').exists()).toBe(true)
   })
 
   it('公开展示页不报错，并给出客服入口', async () => {
@@ -216,6 +217,14 @@ describe('智能助教页', () => {
     expect(wrapper.text()).toContain('智能助教')
     expect(wrapper.find('textarea').exists()).toBe(true)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('满屏工作台不渲染站点页脚，避免页面级滚动与底部空白', async () => {
+    const wrapper = await mountAt('/teaching', ROLE.STUDENT)
+    await settle()
+
+    expect(wrapper.find('.teaching').exists()).toBe(true)
+    expect(wrapper.find('footer.ftr').exists()).toBe(false)
   })
 
   it('游客访问被送到登录页', async () => {

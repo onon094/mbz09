@@ -566,7 +566,9 @@ watch(readerOpen, (value) => {
   grid-template-columns: 248px minmax(0, 1fr);
   /* 锁死一行高度，右侧长课件由 DocReader 自己滚动，不能把网格撑高盖住页脚。 */
   grid-template-rows: minmax(0, 1fr);
+  flex: 1;
   height: calc(100vh - var(--header-h));
+  height: calc(100dvh - var(--header-h));
   min-height: 0;
   background: var(--bg);
 }
