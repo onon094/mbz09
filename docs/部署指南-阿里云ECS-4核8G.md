@@ -8,6 +8,8 @@
 > 预计耗时：90～120 分钟。
 > **全文示例公网 IP 是 `47.100.1.2`，请全部替换成你自己的公网 IP。**
 
+> **生产升级提醒（Milvus 服务器化 + 后台公网入口）**：本文第 6 章的 Milvus Lite（`MILVUS_URI=./data/vector.db`）只适用于本地/历史部署。当前线上方案改为在同一 `docker-compose.prod.yml` 内运行 Milvus Standalone，并把管理后台独立发布在 5180 端口。升级步骤、需要设置的 `MILVUS_ROOT_PASSWORD` 以及 5180 安全组配置见 [Milvus 服务器部署与后台公网发布](Milvus服务器部署与后台公网发布.md)。
+
 本手册对应的 Docker 栈已在本地 Docker 环境实测通过：Compose 配置校验、API 镜像构建、MySQL 8.0 迁移、健康/就绪检查、管理员登录、前端构建、Nginx 反向代理。阿里云主机上的 Docker 安装和镜像拉取按阿里云官方步骤编写，请按第 9 章逐条验收。
 
 ---
@@ -487,6 +489,11 @@ HTTP_MAX_RETRIES=2
 MILVUS_URI=./data/vector.db
 MILVUS_TOKEN=
 MILVUS_TIMEOUT=10
+# 服务器 Milvus root 密码（首次启动必填；用 openssl rand -hex 24 生成后替换）
+MILVUS_ROOT_PASSWORD=CHANGE_ME_MILVUS_ROOT_PASSWORD
+
+# ===== 管理后台独立入口（主站“管理后台”按钮的目标） =====
+MBZ_ADMIN_URL=http://47.100.1.2:5180/
 
 # ===== 外部平台（完整功能/平台账号登录） =====
 PLATFORM_API_BASE_URL=https://www.mbz-edu.cn
@@ -535,6 +542,7 @@ nano /opt/mbz/app/.env
 - `CHANGE_ME_ROOT_PASSWORD` → 7.1 生成的 MySQL root 密码
 - `CHANGE_ME_APP_PASSWORD` → 7.1 生成的 MySQL 应用账号密码
 - `CHANGE_ME_JWT_SECRET` → 7.1 生成的 64 位 JWT 密钥
+- `CHANGE_ME_MILVUS_ROOT_PASSWORD` → `openssl rand -hex 24` 生成的 Milvus root 密码
 - `CHANGE_ME_LLM_KEY` → 大模型 Key（暂时没有就改成空：`LLM_API_KEY=`）
 - `47.100.1.2` → 你的公网 IP
 
@@ -697,6 +705,8 @@ curl -s http://127.0.0.1/api/v1/health/ready
 ```
 
 ### 8.8 首次启用智能助教知识库
+
+> 已按 [Milvus 服务器部署与后台公网发布](Milvus服务器部署与后台公网发布.md) 切换到服务器 Milvus 的项目，请以该文档为准；首次灌库需要加 `--force`，管理后台入口在 5180 端口。下面保留 Milvus Lite 的历史步骤。
 
 生产 API 镜像已安装 `requirements-vector.txt`，`docker-compose.prod.yml` 会把
 `/app/data` 挂到 `api_data` 卷，Milvus Lite 向量数据不会随 API 容器重建丢失。

@@ -21,4 +21,6 @@ python scripts/admin_portal.py --port 5181 --api http://127.0.0.1:8000
 
 门户只读取 `frontend/admin(1)/admin/dist` 的构建产物。主站里 `/admin` 只是一个入口页，按钮跳到这里；旧的 `/admin/leads`、`/admin/questions` 等站内后台链接已随旧后台页面一起下线。本地联调后台账号需 `.env` 设 `LOCAL_LOGIN_ENABLED=true`，生产以老师平台身份为准。
 
+服务器 Milvus（替代 Milvus Lite）和 5180 管理后台公网入口的升级步骤见 [Milvus服务器部署与后台公网发布](docs/Milvus服务器部署与后台公网发布.md)。
+
 各成员只改本人Context与测试，公共代码/ORM/迁移由组长维护；完整规则见[AGENTS.md](AGENTS.md)。

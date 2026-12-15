@@ -1,6 +1,8 @@
-# 生产 Docker Compose：Nginx + FastAPI + MySQL 8 + Redis。
+# 生产 Docker Compose：Nginx + FastAPI + MySQL 8 + Redis + Milvus Standalone。
 # 用法：docker compose -f docker-compose.prod.yml up -d
-# 说明：MySQL、Redis 和 API 都不向宿主机发布端口，只有 Nginx 暴露 80。
+# 说明：MySQL、Redis、Milvus 和 API 都不向宿主机发布端口，只有 Nginx 暴露 80（学员端）和 5180（管理后台）。
+# Milvus 首次启动前必须在 .env 设置 MILVUS_ROOT_PASSWORD，详细升级步骤见 docs/Milvus服务器部署与后台公网发布.md。
+# 资源提醒：Milvus Standalone 官方最低 8G 内存、建议 16G；4核8G 机器请先确认余量或升配。
 
 name: mbz
 
@@ -60,6 +62,77 @@ services:
     networks:
       - mbz_net
 
+  # Milvus 依赖的 etcd / MinIO 仅在本 Compose 网络内使用，不向宿主机发布端口。
+  milvus-etcd:
+    image: quay.io/coreos/etcd:v3.5.18
+    container_name: mbz-milvus-etcd
+    restart: unless-stopped
+    environment:
+      - ETCD_AUTO_COMPACTION_MODE=revision
+      - ETCD_AUTO_COMPACTION_RETENTION=1000
+      - ETCD_QUOTA_BACKEND_BYTES=4294967296
+      - ETCD_SNAPSHOT_COUNT=50000
+    volumes:
+      - milvus_etcd_data:/etcd
+    command: etcd -advertise-client-urls=http://milvus-etcd:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    networks:
+      - mbz_net
+
+  milvus-minio:
+    image: minio/minio:RELEASE.2024-05-28T17-19-04Z
+    container_name: mbz-milvus-minio
+    restart: unless-stopped
+    environment:
+      # 官方 Compose 默认凭据；容器不发布端口，仅内网可达。多人共用时建议换成自定义凭据。
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+    volumes:
+      - milvus_minio_data:/minio_data
+    command: minio server /minio_data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    networks:
+      - mbz_net
+
+  milvus:
+    image: milvusdb/milvus:v2.6.1
+    container_name: mbz-milvus
+    restart: unless-stopped
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: milvus-etcd:2379
+      MINIO_ADDRESS: milvus-minio:9000
+      MINIO_REGION: us-east-1
+      # Milvus 的配置系统会把环境变量名归一化为 common.security.*；
+      # defaultRootPassword 只在 root 用户不存在（首次初始化）时生效。
+      COMMON_SECURITY_AUTHORIZATIONENABLED: "true"
+      COMMON_SECURITY_DEFAULTROOTPASSWORD: "${MILVUS_ROOT_PASSWORD:?请先在 .env 设置 MILVUS_ROOT_PASSWORD}"
+    volumes:
+      - milvus_data:/var/lib/milvus
+    depends_on:
+      milvus-etcd:
+        condition: service_healthy
+      milvus-minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      start_period: 90s
+      timeout: 20s
+      retries: 3
+    networks:
+      - mbz_net
+
   api:
     build:
       context: .
@@ -78,13 +151,20 @@ services:
       REDIS_ENABLED: "true"
       CACHE_BACKEND: redis
       REDIS_URL: redis://redis:6379/0
+      # 容器内使用 Compose 服务名，不是本机 127.0.0.1，也不是公网 IP。
+      MILVUS_URI: http://milvus:19530
+      # 与 Milvus 初始化使用的 root 密码保持同一来源，避免 .env 中写两份密码不一致。
+      MILVUS_TOKEN: "root:${MILVUS_ROOT_PASSWORD}"
     depends_on:
       mysql:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # 只等容器启动，不等 Milvus 完成全部初始化；API 对 Milvus 是懒连接。
+      milvus:
+        condition: service_started
     volumes:
-      # 智能助教 Milvus Lite 向量库（MILVUS_URI=./data/vector.db）必须跨容器重建保留。
+      # /app/data 跨容器重建保留；旧 Milvus Lite 文件也在这里（新向量在 milvus 数据卷）。
       - api_data:/app/data
     expose:
       - "8000"
@@ -107,10 +187,21 @@ services:
       dockerfile: deploy/frontend.Dockerfile
       args:
         NPM_REGISTRY: https://registry.npmmirror.com
+        # 主站“管理后台”入口的目标地址；按公网 IP/域名通过 MBZ_ADMIN_URL 覆盖。
+        ADMIN_URL: "${MBZ_ADMIN_URL:-http://8.163.80.242:5180/}"
     container_name: mbz-web
     restart: unless-stopped
     ports:
       - "80:80"
+      - "5180:5180"
+    volumes:
+      # 新管理后台是独立构建产物，由 nginx.prod.conf 的 5180 端口单独托管。
+      - type: bind
+        source: ./frontend/admin(1)/admin/dist
+        target: /srv/admin
+        read_only: true
+        bind:
+          create_host_path: false
     # 让 web 容器访问宿主机上的 Gitee WebHook 接收器（127.0.0.1:9000 所在宿主机）。
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -123,6 +214,9 @@ volumes:
   mysql_data:
   api_data:
   redis_data:
+  milvus_data:
+  milvus_etcd_data:
+  milvus_minio_data:
 
 networks:
   mbz_net:
