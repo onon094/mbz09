@@ -40,7 +40,7 @@ class FakeConversationRepository:
     def __init__(self):
         self.messages = []
 
-    async def append_message(self, *, role, message, conversation_id):
+    async def append_message(self, *, role, message, conversation_id, source_refs=None):
         self.messages.append((role, message, conversation_id))
 
     async def list_user_messages(self, conversation_id):

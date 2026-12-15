@@ -268,6 +268,31 @@ class SalesService:
                 logger.warning("llm_call_failed attempt=%s", attempt + 1)
         raise LlmUnavailable() from last_error
 
+    @staticmethod
+    def _context_refs(state: SalesState) -> list[dict] | None:
+        """把会话状态里的“意向方向/岗位”转成 source_refs 里要存的上下文。
+
+        FR-006 的输入里有“意向方向/岗位（可选上下文）”。我们希望每轮会话消息
+        都能带上当时的选择，方便后台看会话历史时知道用户当时在考虑什么方向。
+
+        返回示例（还没选过方向时返回 None，表示不写上下文）：
+            [{"type": "sales_intent_context",
+              "level1_id": "be",
+              "level2_id": "be_java"}]
+
+        为什么用 list：共享会话表的 source_refs 字段约定就是 JSON 数组
+        （后台会话详情也是按 list 读取的）；加一个 type 字段，
+        方便和教学模块的“引用证据”（文档/分块引用）区分开。
+        """
+        ctx: dict[str, str] = {}
+        if state.level1_id:
+            ctx["level1_id"] = state.level1_id
+        if state.level2_id:
+            ctx["level2_id"] = state.level2_id
+        if not ctx:
+            return None
+        return [{"type": "sales_intent_context", **ctx}]
+
     # ---------- 主流程 ----------
 
     async def chat(self, message: str, conversation_id: str) -> ChatReply:
@@ -284,8 +309,12 @@ class SalesService:
         recent = await self._recent_dialogue(conversation_id)
 
         # 落用户这句话（会话记录第一条）
+        # FR-006：把“用户说话当时已选的意向方向/岗位”作为可选上下文一起记录（存 source_refs）。
         await self.conversation_repository.append_message(
-            role="user", message=message, conversation_id=conversation_id
+            role="user",
+            message=message,
+            conversation_id=conversation_id,
+            source_refs=self._context_refs(state),
         )
 
         intent: Intent | None = None  # 先设成“没识别出意图”，下面识别成功后再更新
@@ -320,8 +349,13 @@ class SalesService:
             reply.reply = self._append_suffix(reply.reply)
 
         # 再落 AI 回答（会话记录第二条），并把 message_id 回报给前端（FR-006）
+        # FR-006：AI 回答落库时，state 已经过本轮路由（可能刚选了方向/岗位），
+        # 所以这里记录的是“本轮之后最新的意向方向/岗位”上下文。
         message_id = await self.conversation_repository.append_message(
-            role="assistant", message=reply.reply, conversation_id=conversation_id
+            role="assistant",
+            message=reply.reply,
+            conversation_id=conversation_id,
+            source_refs=self._context_refs(state),
         )
         reply.recorded = True
         reply.message_id = message_id
@@ -446,8 +480,9 @@ class SalesService:
             level2 = await self.course_catalog.get_level2(state.level1_id)
             if level2:
                 return self._guide_reply("这个方向下有几个岗位，你想学哪个？", level2)
-            # 该方向没有二级分类：退回按一级方向能查到的课程
-            courses = await self.course_catalog.get_courses(state.level1_id)
+            # 该方向没有二级分类：退回按一级方向查询课程
+            # FR-002 / 接口清单第 4 行：只携带一级分类 id（subjectId 传空字符串）
+            courses = await self.course_catalog.get_courses(None, state.level1_id)
             if not courses:
                 return ChatReply(
                     reply="这个方向暂时没有匹配的课程，你可以留个联系方式，让老师帮你安排～",
@@ -461,7 +496,8 @@ class SalesService:
                 courses=[asdict(course) for course in courses],
             )
 
-        courses = await self.course_catalog.get_courses(state.level2_id)
+        # FR-002 / 接口清单第 6 行：同时携带二级分类 id 和一级分类 id
+        courses = await self.course_catalog.get_courses(state.level2_id, state.level1_id)
         if not courses:
             # 红线：无匹配课程要如实告知，并引导留资，绝不编造
             return ChatReply(

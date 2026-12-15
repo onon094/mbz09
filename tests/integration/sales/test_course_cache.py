@@ -22,7 +22,7 @@ class CountingCatalog:
         self.level2_calls += 1
         return [Category(id="be_java", name="Java 后端工程师")]
 
-    async def get_courses(self, level2_id):
+    async def get_courses(self, level2_id=None, level1_id=None):
         self.courses_calls += 1
         return [Course(name="Java 后端工程师", intro="Java 全栈课程")]
 

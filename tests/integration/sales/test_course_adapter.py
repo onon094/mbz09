@@ -29,6 +29,17 @@ async def test_mock_adapter_unknown_returns_empty():
     assert await adapter.get_courses("不存在") == []
 
 
+async def test_mock_adapter_can_query_by_level1():
+    """只传一级方向 id 时：返回该方向下所有岗位的课程。"""
+    adapter = MockCourseCatalogAdapter()
+    courses = await adapter.get_courses(None, "ai")
+    assert sorted(course.name for course in courses) == [
+        "AI 产品经理班",
+        "Agent 开发实战班",
+        "大模型应用开发班",
+    ]
+
+
 async def test_real_adapter_falls_back_to_tree():
     """真实适配器（接口待确认）当前回落内置兜底树。"""
     adapter = CourseApiAdapter()
@@ -43,6 +54,7 @@ async def test_real_adapter_falls_back_to_tree():
 _SAMPLE_COURSE = {
     "title": "JavaSE 第一部分",
     "subjectId": "1934275036285415426",  # 属于哪个二级岗位（用于按岗位过滤）
+    "subjectParentId": "1934275035996008450",  # 属于哪个一级方向（FR-002 要携带一级分类 id）
     "description": "<p>&nbsp;&nbsp;本阶段是Java的入门阶段，<b>重要</b>内容。</p>",
     "cover": "https://example.com/cover.png",
     "duration": 34026.0,  # 单位是秒
@@ -68,21 +80,42 @@ class FakeHttpClient:
         raise AssertionError("get_courses 不应该调用 get 接口")
 
 
-async def test_real_adapter_uses_empty_body_and_filters_by_subject_id():
-    """Bug 1 修复：空 body 查全部课程，再按 subjectId 过滤出当前岗位。"""
+async def test_real_adapter_sends_level_ids_and_filters_by_subject_id():
+    """FR-002：请求体携带二级 + 一级分类 id（接口清单第 6 行），并按岗位过滤。"""
     other = dict(_SAMPLE_COURSE, title="别的课程", subjectId="other-id")
     client = FakeHttpClient(
         response={"success": True, "data": {"total": 2, "items": [_SAMPLE_COURSE, other]}}
     )
 
-    courses = await CourseApiAdapter(client).get_courses("1934275036285415426")
+    courses = await CourseApiAdapter(client).get_courses(
+        "1934275036285415426", "1934275035996008450"
+    )
 
     url, kwargs = client.calls[0]
-    # 地址最后一段必须是 undefined（以前把分类 id 放在这里，接口返回 0 门课）
+    # 地址最后一段固定是 undefined（把分类 id 放路径里接口会返回 0 条）
     assert url.endswith("/eduservice/coursefront/getFrontCourseList/1/50/undefined")
-    # 请求体必须是空对象 {}（以前传 subjectId，接口直接 400）
-    assert kwargs["json"] == {}
+    # 请求体要带上二级 subjectId + 一级 subjectParentId（FR-002 核心要求）
+    assert kwargs["json"] == {
+        "subjectId": "1934275036285415426",
+        "subjectParentId": "1934275035996008450",
+    }
     # 只返回属于当前岗位的课程，别的岗位被过滤掉
+    assert [course.name for course in courses] == ["JavaSE 第一部分"]
+
+
+async def test_real_adapter_queries_by_level1_only():
+    """只传一级分类 id 时：subjectId 传空字符串，查该一级方向下的课程（清单第 4 行）。"""
+    client = FakeHttpClient(
+        response={"success": True, "data": {"total": 1, "items": [_SAMPLE_COURSE]}}
+    )
+
+    courses = await CourseApiAdapter(client).get_courses(None, "1934275035996008450")
+
+    _, kwargs = client.calls[0]
+    assert kwargs["json"] == {
+        "subjectId": "",
+        "subjectParentId": "1934275035996008450",
+    }
     assert [course.name for course in courses] == ["JavaSE 第一部分"]
 
 

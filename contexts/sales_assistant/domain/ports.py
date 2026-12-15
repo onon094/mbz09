@@ -38,6 +38,42 @@ class FaqEntry:
 
 
 @dataclass(frozen=True)
+class FaqChunk:
+    """一条要写进向量库的 FAQ 块（= faq.md 里的一个 ### 条目）。
+
+    faq_id 由问题算出来（sha256），所以同一条 FAQ 每次重建得到同一个 faq_id；
+    重建时用它做“更新/删除旧条目”（幂等：重复重建不会越攒越多）。
+    """
+
+    faq_id: str
+    question: str
+    keywords: str
+    answer: str
+
+
+@dataclass(frozen=True)
+class FaqRebuildResult:
+    """FR-032：一次“重建 sales_faq 向量库”的结果。"""
+
+    collection: str        # 集合名，固定 "sales_faq"
+    processed: int         # 成功写入的条数
+    skipped: int           # 跳过的条数（问题或答案为空）
+    failed: int            # 失败条数（embedding 或写库失败）
+    total_chunks: int      # 重建后集合里的总条数
+    built_at: str          # 本次构建时间（UTC，ISO 格式）
+
+
+@dataclass(frozen=True)
+class FaqKbStatus:
+    """FR-032：向量库集合状态。"""
+
+    collection: str             # 集合名
+    chunk_count: int            # 集合里的 chunk 数
+    last_built_at: str | None   # 最近一次构建时间（没建过就是 None）
+    status: str                 # ready / empty / unavailable
+
+
+@dataclass(frozen=True)
 class Lead:
     """一条销售线索（用户留资）。"""
 
@@ -64,7 +100,18 @@ class CourseCatalogPort(Protocol):
 
     async def get_level2(self, parent_id: str) -> list[Category]: ...
 
-    async def get_courses(self, level2_id: str) -> list[Course]: ...
+    async def get_courses(
+        self, level2_id: str | None = None, level1_id: str | None = None
+    ) -> list[Course]:
+        """查课程列表。
+
+        为什么有两个参数（FR-002 的要求：“携带二级分类 id 与一级分类 id”）：
+        - level2_id：二级岗位的 id。传了它，就只查这个岗位下的课程；
+        - level1_id：一级方向的 id。和 level2_id 一起传给接口做一级过滤；
+          如果只传 level1_id（level2_id 传 None），就查这个一级方向下的全部课程；
+        - 两个都不传：查全部课程（相当于真实接口传 {}）。
+        """
+        ...
 
 
 class FaqRetrieverPort(Protocol):
@@ -76,6 +123,38 @@ class FaqRetrieverPort(Protocol):
     """
 
     async def search(self, question: str, top_k: int = 3) -> list[FaqEntry]: ...
+
+
+class EmbeddingPort(Protocol):
+    """Embedding：把文字变成向量（给 FAQ 向量库用）。"""
+
+    async def embed_texts(self, texts: list[str]) -> list[list[float]]: ...
+
+    async def embed_query(self, text: str) -> list[float]: ...
+
+
+class FaqVectorStorePort(Protocol):
+    """FAQ 向量库（Milvus 的 sales_faq 集合）要做的事。"""
+
+    async def upsert(
+        self, chunks: list[FaqChunk], vectors: list[list[float]], *, built_at: str
+    ) -> None: ...
+    # 写入/更新若干 FAQ 块（同一个 faq_id 会覆盖旧的）
+
+    async def delete_ids(self, ids: list[str]) -> None: ...
+    # 删除指定 faq_id（faq.md 里删掉的旧条目）
+
+    async def existing_ids(self) -> list[str]: ...
+    # 取集合里当前所有 faq_id（重建时用来算“哪些旧条目要删”）
+
+    async def search(self, vector: list[float], top_k: int = 3) -> list[FaqEntry]: ...
+    # 按查询向量找最相似的 FAQ
+
+    async def count(self) -> int: ...
+    # 集合里的 chunk 数
+
+    async def last_built_at(self) -> str | None: ...
+    # 最近一次构建时间（没建过返回 None）
 
 
 class VipReportPort(Protocol):
@@ -96,8 +175,16 @@ class LeadRepositoryPort(Protocol):
 class ConversationRepositoryPort(Protocol):
     """会话仓储：把每轮问答写进 conversation_message（source=sales）。"""
 
-    async def append_message(self, *, role: str, message: str, conversation_id: str) -> str | None: ...
+    async def append_message(
+        self,
+        *,
+        role: str,
+        message: str,
+        conversation_id: str,
+        source_refs: list | None = None,
+    ) -> str | None: ...
     # 返回 message_id（落库成功时），供响应体回报「本轮已落库」
+    # source_refs：可选的上下文（FR-006 的“意向方向/岗位”），以 JSON 存进会话消息
 
     async def list_user_messages(self, conversation_id: str) -> list[str]: ...
     # 读这个会话里用户说过的所有话（role=user），用于“状态失忆时恢复”用

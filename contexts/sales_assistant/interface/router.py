@@ -4,9 +4,18 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 
+from contexts.sales_assistant.application.faq_kb_service import FaqKnowledgeService
 from contexts.sales_assistant.application.service import SalesService
-from contexts.sales_assistant.interface.dependencies import get_sales_service
-from contexts.sales_assistant.interface.schemas import ChatRequest, ChatResponse
+from contexts.sales_assistant.interface.dependencies import (
+    get_faq_kb_service,
+    get_sales_service,
+)
+from contexts.sales_assistant.interface.schemas import (
+    ChatRequest,
+    ChatResponse,
+    FaqKbStatusResponse,
+    FaqRebuildResponse,
+)
 
 router = APIRouter(prefix="/sales", tags=["sales"])
 
@@ -27,4 +36,30 @@ async def chat(body: ChatRequest, service: Annotated[SalesService, Depends(get_s
         recorded=reply.recorded,
         message_id=reply.message_id,
         vip_registered=reply.vip_registered,
+    )
+
+
+@router.post("/faqs/rebuild", response_model=FaqRebuildResponse)
+async def rebuild_faqs(service: Annotated[FaqKnowledgeService, Depends(get_faq_kb_service)]):
+    """FR-032：按当前 faq.md 重建 sales_faq 向量库（重建后即时生效）。"""
+    result = await service.rebuild()
+    return FaqRebuildResponse(
+        collection=result.collection,
+        processed=result.processed,
+        skipped=result.skipped,
+        failed=result.failed,
+        total_chunks=result.total_chunks,
+        built_at=result.built_at,
+    )
+
+
+@router.get("/faqs/kb-status", response_model=FaqKbStatusResponse)
+async def faq_kb_status(service: Annotated[FaqKnowledgeService, Depends(get_faq_kb_service)]):
+    """FR-032：查看 sales_faq 集合状态（chunk 数、最近构建时间）。"""
+    status = await service.status()
+    return FaqKbStatusResponse(
+        collection=status.collection,
+        chunk_count=status.chunk_count,
+        last_built_at=status.last_built_at,
+        status=status.status,
     )

@@ -43,7 +43,8 @@ class FakeCourseCatalog:
     async def get_level2(self, parent_id):
         return list(self.level2_map.get(parent_id, []))
 
-    async def get_courses(self, level2_id):
+    async def get_courses(self, level2_id=None, level1_id=None):
+        # 测试用假实现：只按二级岗位返回课程；level1_id 不参与筛选
         return list(self.courses_map.get(level2_id, []))
 
 
@@ -85,8 +86,15 @@ class FakeConversationRepository:
         self.messages = []
         self.history = []  # 预置的历史用户消息（测“状态恢复”用）
 
-    async def append_message(self, *, role, message, conversation_id):
-        self.messages.append({"role": role, "message": message, "conversation_id": conversation_id})
+    async def append_message(self, *, role, message, conversation_id, source_refs=None):
+        self.messages.append(
+            {
+                "role": role,
+                "message": message,
+                "conversation_id": conversation_id,
+                "source_refs": source_refs,
+            }
+        )
 
     async def list_user_messages(self, conversation_id):
         return list(self.history)
@@ -149,6 +157,26 @@ async def test_direction_guide_select_level1(fakes):
     reply = await service.chat("后端开发", "conv-1")
     assert reply.state["level1_id"] == "be"
     assert reply.options == [{"id": "be_java", "name": "Java 后端工程师"}]
+
+
+async def test_context_source_refs_recorded_on_messages(fakes):
+    """FR-006：会话消息的 source_refs 带上当时的意向方向/岗位上下文。"""
+    service = build_service(fakes)
+
+    # 第 1 轮：用户选一级方向。用户消息带“选之前”的上下文（还没选 -> None）；
+    # AI 回答带“选之后”的上下文（level1_id=be）。
+    await service.chat("后端开发", "conv-1")
+    messages = fakes["conversation"].messages
+    assert messages[0]["source_refs"] is None
+    assert messages[1]["source_refs"] == [{"type": "sales_intent_context", "level1_id": "be"}]
+
+    # 第 2 轮：用户选二级岗位。用户消息带上一轮的 level1；AI 回答带 level1 + level2。
+    await service.chat("Java 后端工程师", "conv-1")
+    messages = fakes["conversation"].messages
+    assert messages[2]["source_refs"] == [{"type": "sales_intent_context", "level1_id": "be"}]
+    assert messages[3]["source_refs"] == [
+        {"type": "sales_intent_context", "level1_id": "be", "level2_id": "be_java"}
+    ]
 
 
 async def test_course_intro_with_courses(fakes):
