@@ -98,18 +98,18 @@ ls -l /opt/mbz/backup/backup.sh
 - `deploy/nginx.prod.conf`：增加 5180 端口的管理后台 server。
 - `deploy/frontend.Dockerfile`：构建主站时写入管理后台入口地址。
 - `deploy/ci-deploy.sh`：缺少后台产物或 `MILVUS_ROOT_PASSWORD` 时提前终止部署。
-- `frontend/admin(1)/admin/dist/`：新管理后台的构建产物（约 2 MB，必须随代码一起提交/上传）。
+- `admin/dist/`：管理后台的构建产物（必须随代码一起提交/上传；源码在 `admin/`，用 `npm run build` 生成）。
 - `.env.example` 和本说明。
 
 服务器上确认后台产物存在：
 
 ```bash
 cd /opt/mbz/app
-test -s "frontend/admin(1)/admin/dist/index.html" && \
-test -d "frontend/admin(1)/admin/dist/assets" && echo admin-ok
+test -s "admin/dist/index.html" && \
+test -d "admin/dist/assets" && echo admin-ok
 ```
 
-必须看到 `admin-ok`。如果系统提示没有这个目录，说明代码还没有把后台产物同步到服务器；先生成/提交 `frontend/admin(1)/admin/dist`，不要跳过。
+必须看到 `admin-ok`。如果系统提示没有这个目录，说明代码还没有把后台产物同步到服务器；先在 `admin/` 执行 `npm install && npm run build` 生成并提交 `admin/dist`，不要跳过。
 
 ## 4. 配置服务器 .env
 
@@ -293,7 +293,7 @@ docker compose -f docker-compose.prod.yml up -d --build web
 注意：
 
 - 这里展示的是生成时保存的**参考答案**；学员实际作答在 `practice_answer`，当前后台“题目查看”页不展示作答明细。
-- 当前仓库只有管理后台编译产物（`frontend/admin(1)/admin/dist`），没有后台前端源码；本次页面改动直接落在 `List-CAxt95HG.js`。后续如果用完整源码重新构建后台，需要把同一展示逻辑合并回源码，否则会被覆盖。
+- 管理后台源码位于 `admin/`，本次页面改动已落在源码中并重新构建到 `admin/dist`；后续修改请改源码后重新执行 `npm run build`，不要直接改编译产物。
 - 后台静态资源使用 30 天 immutable 缓存。部署后若仍看到没有题干/答案的旧页面，按 Ctrl+F5 强制刷新一次。
 
 ## 8. 安全与运维注意事项
@@ -313,7 +313,7 @@ docker compose -f docker-compose.prod.yml up -d --build web
 
 | 现象 | 排查 |
 |---|---|
-| `ci-deploy.sh` 提示缺少后台产物 | 确认 `frontend/admin(1)/admin/dist/index.html` 和 `assets/` 已提交并拉到服务器 |
+| `ci-deploy.sh` 提示缺少后台产物 | 确认 `admin/dist/index.html` 和 `assets/` 已提交并拉到服务器 |
 | `ci-deploy.sh` 提示缺少 `MILVUS_ROOT_PASSWORD` | 按第 4 节生成并写入 `/opt/mbz/app/.env`，然后重新部署 |
 | 5180 打不开 | 安全组/系统防火墙是否放行 5180；`docker compose ps` 是否有 `mbz-web`；`docker compose logs web` 是否有 Nginx 配置错误 |
 | 5180 打开是空白/404 | 后台产物未挂载到 `/srv/admin`，检查产物目录和 `web` 容器的挂载 |

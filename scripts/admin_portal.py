@@ -1,4 +1,4 @@
-"""管理后台独立门户：把 `frontend/admin(1)/admin/dist` 单独跑在一个端口上。
+"""管理后台独立门户：把 `admin/dist` 单独跑在一个端口上。
 
 为什么不用主站 SPA：新后台是独立构建（hash 路由 + 自己的 token 键
 `admin_access_token`），要和学员端完全隔离，所以单独端口 + `/api` 反代到后端，
@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-DEFAULT_DIST = Path("frontend/admin(1)/admin/dist")
+DEFAULT_DIST = Path("admin/dist")
 HOP_HEADERS = {
     "connection",
     "keep-alive",

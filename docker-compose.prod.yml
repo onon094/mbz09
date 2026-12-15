@@ -198,7 +198,7 @@ services:
     volumes:
       # 新管理后台是独立构建产物，由 nginx.prod.conf 的 5180 端口单独托管。
       - type: bind
-        source: ./frontend/admin(1)/admin/dist
+        source: ./admin/dist
         target: /srv/admin
         read_only: true
         bind:

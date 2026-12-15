@@ -36,7 +36,7 @@ services:
         ADMIN_URL: "${MBZ_ADMIN_URL:-http://8.160.121.163:5180/}"
     volumes:
       - type: bind
-        source: ./frontend/admin(1)/admin/dist
+        source: ./admin/dist
         target: /srv/admin
         read_only: true
         bind:

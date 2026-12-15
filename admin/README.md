@@ -1,97 +1,97 @@
 # 管理后台前端（admin）
 
-独立于 `frontend/` 主应用的后台前端，只调用 `contexts/admin_console` 与 `contexts/learning_analytics` 的接口。
+管理后台的独立 Vue 3 应用，只调用 `/api/v1/admin/**`、`/api/v1/auth/**` 和
+`/api/v1/analytics/students/**`。它和学员端 `frontend/` 完全隔离，使用独立的 token
+键、hash 路由和端口。
 
-- 技术栈：Vue 3 + Vite 5 + Vue Router + Pinia + Element Plus + axios
-- 端口：**5174**（主应用是 5173，互不影响）
-- 代理：`/api` → `http://localhost:8000`（可用 `VITE_API_TARGET` 覆盖）
+- 技术栈：Vue 3 + Vite 5 + Vue Router + Pinia + Element Plus + axios + ECharts
+- 开发端口：**5174**（学员端为 5173）
+- 后端代理：`/api` → `http://localhost:8000`，可用 `VITE_API_TARGET` 覆盖
+- 构建产物：`admin/dist/`，部署时由 `scripts/admin_portal.py` 或 Nginx 读取
 
 ## 快速开始
 
 ```bash
-cd frontend/admin
+cd admin
 npm install
-npm run dev        # http://localhost:5174
-npm run build      # 产物在 dist/
+npm run dev        # http://127.0.0.1:5174
+npm run build      # 产物输出到 admin/dist
+npm run preview
 ```
 
-后端需先启动：
+后端需先在仓库根目录启动：
 
 ```bash
-# 仓库根目录
-python run.py            # 或 python -m uvicorn api.main:app --port 8000
+python run.py      # 或 python -m uvicorn api.main:app --port 8000
 ```
 
-## 首次使用必须先初始化权限
-
-后台所有接口都要权限码，而 `sys_role_permission` 初始为空，**未初始化时全部返回 403**。
+独立门户：
 
 ```bash
-# 1. 用老师平台账号登录一次后台，拿到本地 user_id
-#    登录后访问 /api/v1/auth/me 可看到 user_id
-# 2. 写入角色与权限
-python -m contexts.admin_console.scripts.seed_rbac --user-id <上一步的 user_id> --dry-run
-python -m contexts.admin_console.scripts.seed_rbac --user-id <上一步的 user_id>
-# 3. 重新登录（或刷新页面）使 /auth/me 返回新的 permissions
+python scripts/admin_portal.py          # http://127.0.0.1:5180/ ，反向代理到 8000
 ```
 
-执行后该账号会获得 `role_code=admin` 及 9 个后台权限码。
+`admin/dist` 随仓库提交，供 `start.sh`、`deploy/ci-deploy.sh`、
+`docker-compose.prod.yml` 和 `deploy/cloud.yml` 直接挂载到 5180 端口。
 
-## 权限码（与后端 `application/authorize.py` 一一对应）
+## 登录与权限
 
-| 权限码 | 控制 |
-| --- | --- |
-| `admin:lead:read` | 线索列表 / 详情 |
-| `admin:lead:follow` | 「添加跟进」按钮 |
-| `admin:conversation:read` | 会话列表 / 详情 |
-| `admin:question:read` | 题目查看 |
-| `admin:document:read` | 课件列表 |
-| `admin:document:index` | 上传课件 / 触发重建 |
-| `admin:practice:read` | 练习记录（页面未做） |
-| `admin:user:read` | 用户 / 角色列表 |
-| `admin:user:write` | 改状态 / 分配角色 |
-| `admin:student:read` | 查看他人学情（供学情页使用） |
+- 登录走 `POST /auth/login`。生产环境账号由老师平台统一提供；后台不保存、也不修改
+  平台账号密码，个人中心不提供改密表单。
+- 本地联调可在 `.env` 设置 `LOCAL_LOGIN_ENABLED=true`，再用
+  `python -m scripts.seed_rbac`、`python -m scripts.seed_accounts` 初始化和创建本地
+  账号。
+- 前端权限码来自 `GET /auth/me` 的 `permissions`，路由和按钮都按权限码判断，不信任
+  localStorage 中的自行伪造信息。
+- JWT 存在 `localStorage.admin_access_token`，401 时自动清理并回到登录页；不提供
+  refresh token。
 
-前端 `src/stores/auth.js` 里的 `PERMISSIONS` 与服务端保持同步；改名时两边一起改。
-
-## 页面（第一版）
-
-| 路由 | 页面 | 说明 |
+| 页面 | 路由 | 所需权限 |
 | --- | --- | --- |
-| `#/login` | 登录 | 走 `/auth/login`（老师平台账号） |
-| `#/leads` | 线索列表 | 筛选、分页、跳详情 |
-| `#/leads/:id` | 线索详情 | 跟进历史 + 添加跟进（需 `admin:lead:follow`） |
-| `#/conversations` | 会话列表 | **来源必填**（后端约束） |
-| `#/conversations/:id` | 会话详情 | 消息按序号升序、可展开溯源 |
-| `#/documents` | 课件与知识库 | 上传 `.md`、增量/全量重建、轮询状态 |
-| `#/analytics` | 学情分析 | 输入学员 ID：画像卡片 + 趋势折线（ECharts）+ 薄弱点 |
-| `#/questions` | 题目查看 | 只读（上下架未开放） |
-| `#/users` | 用户管理 | 改状态、分配角色 |
-| `#/roles` | 角色权限 | 查看角色与权限码 |
-| `#/forbidden` | 无权限 | 权限缺失时的兜底页，含初始化提示 |
+| 登录 | `#/login` | 公开 |
+| 数据概览 | `#/dashboard` | 仅需登录（各卡片按权限加载） |
+| 线索列表 | `#/leads` | `admin:lead:read` |
+| 线索详情 | `#/leads/:leadId` | `admin:lead:read` |
+| 会话列表 / 详情 | `#/conversations`、`#/conversations/:id` | `admin:conversation:read` |
+| 课件与知识库 | `#/documents` | `admin:document:read` |
+| 学情分析 | `#/analytics` | `admin:student:read` |
+| 题目查看 | `#/questions` | `admin:question:read` |
+| 用户管理 | `#/users` | `admin:user:read`（写操作需 `admin:user:write`） |
+| 权限管理 | `#/permissions` | `admin:user:read`（写操作需 `admin:user:write`） |
+| FAQ 管理 | `#/faqs` | `admin:faq:read`（写操作需 `admin:faq:write`） |
+| 审计日志 | `#/audit` | `admin:audit:read` |
+| 系统配置 | `#/config` | `admin:config:read`（保存需 `admin:config:write`） |
+| 系统监控 | `#/monitor` | `admin:monitor:read` |
+| 个人中心 | `#/profile` | 仅需登录 |
 
-## 几个刻意的设计
+按钮级权限：`admin:lead:follow`（添加跟进）、`admin:document:index`（上传/重建）、
+`admin:user:write`（用户、角色、权限码写操作）、`admin:faq:write`（FAQ 增删改和发布）、
+`admin:config:write`（运行参数保存）。
 
-1. **上传与重建分离**
-   `POST /admin/documents/upload` 只落盘并立即返回；前端随后调 `/documents/rebuild` 并轮询 `kb-status`。
-   这样避免"上传等重建跑完"造成 60 秒 HTTP 超时。
+## 目录
 
-2. **会话来源必填**
-   后端按来源授权（不能自动升级为全来源权限），因此列表页固定要求选择 `sales` / `teaching`。
+```text
+admin/
+├─ src/
+│  ├─ api/              # axios 实例与各领域接口（不信任前端自报身份）
+│  ├─ config/           # 权限码、菜单配置
+│  ├─ layouts/          # AdminLayout（侧栏、顶栏、多标签页）
+│  ├─ router/           # hash 路由与登录/权限守卫
+│  ├─ stores/           # auth、ui（主题、侧栏折叠、标签页）
+│  ├─ utils/            # 格式化、ECharts 按需注册、常量
+│  └─ views/            # 16 个后台页面
+├─ vite.config.js
+├─ package.json
+└─ package-lock.json
+```
 
-3. **403 有专门提示**
-   权限未初始化时后端也返回 403，提示语里带上"请先执行权限初始化"，避免误判为系统故障。
+## 接口与约定
 
-4. **删除用户 = 禁用**
-   `sys_user` 被 `practice_session`、`crm_lead` 等外键引用，硬删会失败，所以页面只提供「禁用/启用」。
-
-5. **学情趋势图遵守后端口径**
-   - `xAxis.type = 'time'`，`connectNulls: false`：只连真实作答的日期，**不补 0**（补 0 会把"没做题"画成"考砸了"）
-   - 点的大小 = `sqrt(sample)`，让"做 1 题"和"做 20 题"在视觉上可区分
-   - `chapter_title` 后端恒为 `null`，页面上用 `章节 {chapter_id}` 降级展示
-
-## 后续（第二版）
-
-- FAQ 管理（等 sales 提供 `/sales/faqs`）
-- 审计日志（等后端补 `/admin/audit-logs`）
-- 练习记录与作答明细页（接口已有：`/admin/practice-sessions`）
+- 成功响应直接是业务对象；列表统一为 `{ items, page, page_size, total }`。
+- 错误响应 `{ code, message, details, request_id }` 由 axios 统一归一化，页面按
+  `message` 展示。
+- 上传课件使用 multipart：`file`、`course_id`、可选 `title`；上传接口本身会同步触发
+  重建，前端不再重复调用重建接口。
+- 时间筛选在浏览器里按本地时间选择，再转换成 UTC ISO 字符串传给后端。
+- 系统配置修改后不需要刷新页面；后端接口返回最新配置后覆盖本地草稿。
+- 构建产物不包含任何 token、账号密码或真实学生数据。
