@@ -12,6 +12,43 @@ def _escape_expr_str(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _fit_utf8(value: str, max_bytes: int) -> str:
+    """按 UTF-8 字节上限截断字符串。
+
+    Milvus 的 VARCHAR max_length 按字节校验，直接按字符切片会让中文内容超限。
+
+    参数:
+        value: 原始字符串。
+        max_bytes: 字段允许的最大字节数。
+
+    返回:
+        str: 不超过 max_bytes 字节的字符串；截断时丢弃不完整的多字节尾部。
+    """
+    encoded = value.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return value
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _fit_heading_path(parts: tuple[str, ...] | list[str], max_bytes: int = 1000) -> str:
+    """序列化标题路径；超过字段字节上限时从最深层标题开始丢弃，保持 JSON 合法。
+
+    参数:
+        parts: 标题路径，按从总标题到当前小节的顺序。
+        max_bytes: heading_path 字段允许的最大字节数。
+
+    返回:
+        str: 合法 JSON 数组字符串，UTF-8 字节数不超过 max_bytes。
+    """
+    kept = list(parts)
+    while kept:
+        serialized = json.dumps(kept, ensure_ascii=False)
+        if len(serialized.encode("utf-8")) <= max_bytes:
+            return serialized
+        kept.pop()
+    return "[]"
+
+
 def _build_version_filter(course_id: str | None, published_versions: dict[str, int]) -> str:
     """构造版本过滤表达式。
 
@@ -115,10 +152,11 @@ class MilvusChunkStore:
                 "document_version": int(chunk.document_version),
                 "course_id": chunk.course_id,
                 "chapter_id": chunk.chapter_id,
-                "content": chunk.content[:8000],
-                "document_title": chunk.document_title[:250],
-                "heading_path": json.dumps(list(chunk.heading_path), ensure_ascii=False)[:1000],
-                "reader_anchor": chunk.reader_anchor[:250],
+                # Milvus VARCHAR 的 max_length 按字节计算，统一用 UTF-8 字节上限截断。
+                "content": _fit_utf8(chunk.content, 8000),
+                "document_title": _fit_utf8(chunk.document_title, 250),
+                "heading_path": _fit_heading_path(chunk.heading_path),
+                "reader_anchor": _fit_utf8(chunk.reader_anchor, 250),
                 "page_number": int(chunk.page_number),
                 "embedding": vec,
             }
