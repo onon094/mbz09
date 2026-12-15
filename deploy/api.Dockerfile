@@ -12,12 +12,12 @@ WORKDIR /app
 # 国内服务器构建时传入 https://mirrors.aliyun.com/pypi/simple/
 ARG PIP_INDEX_URL=https://pypi.org/simple
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt -i "$PIP_INDEX_URL"
+COPY requirements.txt requirements-vector.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-vector.txt -i "$PIP_INDEX_URL"
 
 COPY . .
 
-RUN useradd -m -u 10001 appuser && chown -R appuser:appuser /app
+RUN mkdir -p /app/data /app/uploads && useradd -m -u 10001 appuser && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8000
