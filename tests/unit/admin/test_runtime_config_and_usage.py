@@ -48,6 +48,17 @@ def test_milvus_uri_is_masked_but_key_visible():
     assert "19530" not in milvus["value"]
 
 
+def test_readonly_items_described_and_editable_defaults_filled():
+    # 新后台「系统配置」页读 description、并把 editable.value 作为数字输入初值；
+    # 缺说明会空一列，缺默认值会被前端 Number(null)=0 送进后端范围校验。
+    view = GetRuntimeConfig(_Store(), _Settings(), "x.json").view()
+
+    assert all(item["description"] for item in view["readonly"])
+    values = {item["key"]: item["value"] for item in view["editable"]}
+    assert values["admin.max_upload_bytes"] == 10485760
+    assert isinstance(values["admin.rebuild_timeout_s"], int)
+
+
 class _UsageRepo:
     def __init__(self, rows=None, *, error: Exception | None = None) -> None:
         self._rows = rows or []

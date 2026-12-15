@@ -265,6 +265,8 @@ class KbDocumentOut(BaseModel):
 
 
 class KbStatusOut(BaseModel):
+    #: 知识库状态来自助教服务；能拿到响应即说明数据源可用，前端据此决定是否展示指标卡。
+    source_available: bool = True
     is_rebuilding: bool
     total_documents: int
     ready_documents: int
@@ -465,6 +467,8 @@ class ConfigReadonlyOut(BaseModel):
     label: str
     value: str
     secret: bool = False
+    #: 页面「说明」列直接读取该字段，缺失时会显示空白。
+    description: str = ""
 
 
 class RuntimeConfigOut(BaseModel):

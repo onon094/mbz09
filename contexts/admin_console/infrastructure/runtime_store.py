@@ -38,13 +38,24 @@ EDITABLE_KEYS: dict[str, dict[str, Any]] = {
 }
 
 #: 只读项：直接映射 Settings/环境变量，界面上只展示不修改。
-READONLY_KEYS: tuple[tuple[str, str, bool], ...] = (
-    ("platform_api_base_url", "老师平台地址（PLATFORM_API_BASE_URL）", False),
-    ("llm_model", "对话模型（LLM_MODEL）", False),
-    ("embedding_model", "向量模型（EMBEDDING_MODEL）", False),
-    ("milvus_uri", "向量库地址（MILVUS_URI）", True),
-    ("access_token_expire_minutes", "本站 JWT 有效期（分钟）", False),
-    ("api_prefix", "接口前缀（API_PREFIX）", False),
+#: 每项为 (settings 字段名, 展示名, 是否敏感, 说明)，说明供后台「系统配置」页展示。
+READONLY_KEYS: tuple[tuple[str, str, bool, str], ...] = (
+    (
+        "platform_api_base_url",
+        "老师平台地址（PLATFORM_API_BASE_URL）",
+        False,
+        "老师平台接口地址，用于登录与课程数据代理",
+    ),
+    ("llm_model", "对话模型（LLM_MODEL）", False, "对话与学情归因使用的大模型"),
+    ("embedding_model", "向量模型（EMBEDDING_MODEL）", False, "课件向量化使用的向量模型"),
+    ("milvus_uri", "向量库地址（MILVUS_URI）", True, "Milvus 向量库连接地址（敏感值）"),
+    (
+        "access_token_expire_minutes",
+        "本站 JWT 有效期（分钟）",
+        False,
+        "本站 JWT 的过期时间",
+    ),
+    ("api_prefix", "接口前缀（API_PREFIX）", False, "API 路由统一前缀"),
 )
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.infrastructure.db.models import (
@@ -19,6 +20,7 @@ from shared.infrastructure.db.models import (
     SysUserRole,
 )
 
+from ..domain.error import UserInUseError
 from ..domain.models import AdminUserSummary, RoleSummary
 from ..domain.rules import mask_phone
 
@@ -267,9 +269,16 @@ class SqlUserAdminRepository:
         operation_log.operator_id / crm_lead.sales_user_id 有外键约束，
         有历史操作的账号不允许删除（由数据库拒绝），避免审计链断裂。
         """
-        await self._session.execute(delete(SysUserRole).where(SysUserRole.user_id == user_id))
-        await self._session.execute(delete(SysUser).where(SysUser.user_id == user_id))
-        await self._session.flush()
+        try:
+            await self._session.execute(
+                delete(SysUserRole).where(SysUserRole.user_id == user_id)
+            )
+            await self._session.execute(delete(SysUser).where(SysUser.user_id == user_id))
+            await self._session.flush()
+        except IntegrityError as exc:
+            # 外键拒绝是正常业务结果：账号已有练习、会话、线索或操作日志。
+            # 不能把数据库原始错误抛成 500；路由层收到 AdminError 后会统一 rollback。
+            raise UserInUseError("该账号存在业务数据或操作记录，无法删除，请改为禁用") from exc
 
     async def replace_role_permissions(
         self, role_id: str, permission_codes: Sequence[str]

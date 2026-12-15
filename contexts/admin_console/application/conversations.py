@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from ..domain.error import InvalidFilterError
+from ..domain.error import InvalidFilterError, NotFoundError
 from ..domain.models import ConversationDetail, PageResult
 from ..domain.ports import ConversationReadPort
 from .authorize import PERM_CONVERSATION_READ, ensure_permission
@@ -71,8 +71,12 @@ class GetConversation:
         ensure_permission(granted, PERM_CONVERSATION_READ)
         messages = await self._repository.get_conversation(conversation_id)
         source = await self._repository.source_of(conversation_id)
+        if source is None:
+            # 会话由 conversation_message 归组而来，找不到任何消息即会话不存在；
+            # 不能回落到 sales 并返回 200 空消息，前端会误以为会话存在。
+            raise NotFoundError("会话不存在")
         return ConversationDetail(
             conversation_id=conversation_id,
-            source=source or "sales",
+            source=source,
             messages=tuple(messages),
         )

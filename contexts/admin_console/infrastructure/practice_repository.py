@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import Integer, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.infrastructure.db.models import (
@@ -64,7 +64,9 @@ class SqlPracticeReadRepository:
                 select(
                     PracticeAnswer.practice_id,
                     func.count(PracticeAnswer.answer_id),
-                    func.coalesce(func.sum(func.cast(PracticeAnswer.is_correct, int)), 0),
+                    func.coalesce(
+                        func.sum(func.cast(PracticeAnswer.is_correct, Integer)), 0
+                    ),
                 )
                 .where(PracticeAnswer.practice_id.in_(ids))
                 .group_by(PracticeAnswer.practice_id)

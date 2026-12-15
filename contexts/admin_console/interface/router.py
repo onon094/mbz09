@@ -1212,5 +1212,8 @@ async def monitor_token_usage(
 # ---------------------------------------------------------------- 审计动作清单
 @router.get("/audit-logs/actions", response_model=list[str], summary="审计动作枚举（筛选下拉）")
 async def list_audit_actions(granted: PermissionsDep, repo: AuditRepoDep) -> list:
-    ensure_permission(granted, "admin:audit:read")
-    return await repo.list_actions()
+    try:
+        ensure_permission(granted, "admin:audit:read")
+        return await repo.list_actions()
+    except AdminError as exc:
+        raise translate(exc) from exc
