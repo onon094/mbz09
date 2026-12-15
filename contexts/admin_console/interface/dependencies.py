@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -34,7 +35,14 @@ from ..infrastructure.user_repository import SqlUserAdminRepository
 
 
 def get_admin_config() -> AdminConfig:
-    return DEFAULT_CONFIG
+    """合并运行期白名单覆盖值；让后台的“运行参数”保存后真正生效。"""
+    overrides = STORE.items()
+    changes: dict[str, int | float] = {}
+    if overrides.get("admin.max_upload_bytes") is not None:
+        changes["max_upload_bytes"] = int(overrides["admin.max_upload_bytes"])
+    if overrides.get("admin.rebuild_timeout_s") is not None:
+        changes["rebuild_timeout_s"] = float(overrides["admin.rebuild_timeout_s"])
+    return replace(DEFAULT_CONFIG, **changes) if changes else DEFAULT_CONFIG
 
 
 ConfigDep = Annotated[AdminConfig, Depends(get_admin_config)]

@@ -59,6 +59,25 @@ def test_readonly_items_described_and_editable_defaults_filled():
     assert isinstance(values["admin.rebuild_timeout_s"], int)
 
 
+def test_admin_config_merges_runtime_overrides(monkeypatch, tmp_path):
+    from contexts.admin_console.infrastructure.runtime_store import STORE
+    from contexts.admin_console.interface.dependencies import get_admin_config
+
+    monkeypatch.setattr(STORE, "_path", tmp_path / "runtime.json")
+    monkeypatch.setattr(STORE, "_data", None)
+    STORE.set_items(
+        {
+            "admin.max_upload_bytes": 2048,
+            "admin.rebuild_timeout_s": 15,
+        }
+    )
+
+    config = get_admin_config()
+
+    assert config.max_upload_bytes == 2048
+    assert config.rebuild_timeout_s == 15
+
+
 class _UsageRepo:
     def __init__(self, rows=None, *, error: Exception | None = None) -> None:
         self._rows = rows or []

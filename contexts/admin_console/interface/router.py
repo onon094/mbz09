@@ -423,6 +423,7 @@ async def upload_document(
     kb: TeachingKbDep,
     audit: AuditRepoDep,
     uow: UowDep,
+    config: ConfigDep,
     file: Annotated[UploadFile, File(description="仅支持 .md")],
     course_id: Annotated[str, Form(description="外部课程 ID")],
     title: Annotated[str | None, Form()] = None,
@@ -430,7 +431,7 @@ async def upload_document(
 ) -> dict:
     try:
         content = await file.read()
-        uploaded, rebuild = await UploadDocument(storage, kb).execute(
+        uploaded, rebuild = await UploadDocument(storage, kb, config).execute(
             granted=granted,
             course_id=course_id,
             filename=file.filename or "",
