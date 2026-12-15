@@ -84,7 +84,8 @@ services:
       - mbz_net
 
   milvus-minio:
-    image: minio/minio:RELEASE.2024-05-28T17-19-04Z
+    # 本机实测与 Milvus v2.6.1 搭配可用的版本；国内拉 Docker Hub 失败时可离线导入同标签镜像。
+    image: minio/minio:RELEASE.2024-06-13T22-53-53Z
     container_name: mbz-milvus-minio
     restart: unless-stopped
     environment:
