@@ -588,6 +588,8 @@ async def test_unclear_question_classified_before_search_and_not_reclassified_on
         svc._embedding.embed_query.assert_awaited_once()
     else:
         assert result.kb_scope == "skipped"
+        assert "无法回复此类问题" in result.answer
+        assert "只能回答与课程学习相关" in result.answer
         svc._embedding.embed_query.assert_not_awaited()
 
 

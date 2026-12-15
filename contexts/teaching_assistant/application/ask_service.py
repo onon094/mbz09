@@ -71,6 +71,9 @@ NO_DOCS_MESSAGE = (
     "知识库里还没有可用的课件，因此暂时无法基于课件答疑。"
     "请联系老师确认课件是否已上传并完成入库。"
 )
+NON_STUDY_REFUSAL_MESSAGE = (
+    "抱歉，我无法回复此类问题，只能回答与课程学习相关的问题。请告诉我你想了解的知识点或代码问题。"
+)
 
 
 @dataclass(frozen=True)
@@ -339,7 +342,7 @@ class AskService:
         if route == "support":
             return direct("报名、订单和售后请联系右下角的智能客服。课件里的知识点可以继续问我。")
         if route == "other":
-            return direct("我主要解答课程学习问题。可以告诉我你想了解的知识点或遇到的难题。")
+            return direct(NON_STUDY_REFUSAL_MESSAGE)
 
         history: list[dict[str, str]] = []
         if conversation_id and needs_context_rewrite(cleaned_question, has_history=True):
@@ -369,7 +372,7 @@ class AskService:
             not cached and route == "unknown" and not history
             and not await self._is_study_question(cleaned_question)
         ):
-            return direct("请补充你正在学习的课程、知识点或具体代码，我会结合课件帮你解答。")
+            return direct(NON_STUDY_REFUSAL_MESSAGE)
 
         scope, ready_docs = await self._scope_and_docs(course_id)
         kb_course_id = scope.kb_course_id
