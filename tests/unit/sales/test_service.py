@@ -29,6 +29,19 @@ class RaisingLLM:
         raise RuntimeError("llm down")
 
 
+class IntentOnlyLLM:
+    """意图识别正常，生成话术时失败：用来测“生成阶段 LLM 挂了”的兜底。"""
+
+    def __init__(self, intent):
+        self.intent = intent
+
+    async def __call__(self, messages, temperature=None, *, source=None):
+        system = messages[0]["content"] if messages else ""
+        if "意图识别" in system:
+            return self.intent
+        raise RuntimeError("llm down")
+
+
 class FakeCourseCatalog:
     """假课程目录：返回写死的分类与课程数据。"""
 
@@ -77,6 +90,13 @@ class FakeLeadRepository:
     async def save(self, lead):
         self.saved.append(lead)
         return "lead-1"
+
+    async def exists(self, conversation_id, contact):
+        """A-2：用“已保存的线索”模拟数据库去重。"""
+        return any(
+            getattr(lead, "conversation_id", None) == conversation_id and lead.contact == contact
+            for lead in self.saved
+        )
 
 
 class FakeConversationRepository:
@@ -308,6 +328,20 @@ async def test_lead_capture_reply_has_no_suffix(fakes):
     reply = await service.chat("我手机号 13812345678", "conv-1")
     assert reply.lead_saved is True
     assert "如果想要深入了解课程，请留下联系方式" not in reply.reply
+
+
+async def test_reply_with_contact_cta_not_duplicated(fakes):
+    """回复里已经说过“留下联系方式”时，不再追加标准引导语（避免两句重复）。"""
+    fakes["faq"].entries = [FaqEntry(question="学费多少钱？", answer="标准学费 12800 元", score=0.9)]
+    service = build_service(
+        fakes,
+        classify=lambda m: "enrollment_faq",
+        reply="详细情况可以留下联系方式，招生老师会尽快联系你～",
+    )
+    reply = await service.chat("学费多少钱", "conv-1")
+
+    # 大模型已经说了一次“留下联系方式”，系统不应再追加第二句
+    assert reply.reply.count("留下联系方式") == 1
 
 
 async def test_state_recovers_from_history_after_cache_loss(fakes):
@@ -698,3 +732,244 @@ async def test_category_selection_wins_even_when_misclassified(fakes):
     assert reply.intent == "direction_guide"
     assert reply.state["level1_id"] == "be"
     assert reply.options == [{"id": "be_java", "name": "Java 后端工程师"}]
+
+
+# ---------- 第三轮整改 A-1 / A-2 / A-3 / B-1 ~ B-6 测试 ----------
+
+
+class FailingStateStore:
+    """假状态缓存：一读/写就抛异常，模拟 Redis 挂掉。"""
+
+    async def get(self, key):
+        raise RuntimeError("cache down")
+
+    async def set(self, key, value, ttl=None):
+        raise RuntimeError("cache down")
+
+
+async def test_lead_save_survives_cache_failure(fakes):
+    """A-1：缓存挂了，留资仍能落库，对话不降级。"""
+    fakes["state"] = FailingStateStore()
+    service = build_service(fakes, classify=lambda m: "lead_capture")
+
+    reply = await service.chat("我手机号 13812345678", "conv-1")
+
+    assert reply.lead_saved is True
+    assert fakes["lead"].saved
+
+
+async def test_lead_dedup_uses_database_after_cache_cleared(fakes):
+    """A-2：缓存过期/清空后，数据库里已有的联系方式不会再次落库。"""
+    service = build_service(fakes, classify=lambda m: "lead_capture")
+    await service.chat("我手机号 13812345678", "conv-1")
+    assert len(fakes["lead"].saved) == 1
+
+    # 模拟缓存过期/重启：清空状态缓存（数据库里的线索还在）
+    fakes["state"].data.clear()
+    await service.chat("我手机号 13812345678", "conv-1")
+
+    assert len(fakes["lead"].saved) == 1
+
+
+async def test_stale_state_is_cleared_and_reguides(fakes):
+    """A-3：state 里是失效旧 id 时，清空并重新给出方向选项（不出现空选项）。"""
+    service = build_service(fakes, classify=lambda m: "direction_guide")
+    await fakes["state"].set(
+        "sales:state:conv-1", {"level1_id": "old-fallback-id", "level2_id": "old-2"}
+    )
+
+    # 用一句“不是问句、也不匹配分类”的话，验证状态被清掉后重新给出一级选项
+    reply = await service.chat("我想学点技术", "conv-1")
+
+    assert reply.options == [{"id": "be", "name": "后端开发"}]
+    assert reply.state["level1_id"] is None
+
+
+async def test_question_is_not_treated_as_category_selection(fakes):
+    """B-1：带疑问语气的句子不会被当成选分类。"""
+    fakes["course"].level1 = [Category(id="fe", name="前端开发")]
+    fakes["course"].level2_map = {"fe": [Category(id="js", name="JavaScript")]}
+    await fakes["state"].set("sales:state:conv-1", {"level1_id": "fe", "level2_id": None})
+    service = build_service(fakes, classify=lambda m: "fallback", reply="")
+
+    reply = await service.chat("JavaScript 和 Java 有什么区别？", "conv-1")
+
+    assert reply.state["level2_id"] is None
+    assert "已选" not in reply.reply
+
+
+def test_prompts_mask_phone_numbers():
+    """B-2：发给大模型的最近对话 / 本轮输入里，手机号已脱敏。"""
+    recent = [{"role": "user", "message": "我的手机号是 13812345678"}]
+
+    block = SalesService._context_block(recent)
+    intent_prompt = SalesService._intent_user_prompt("再确认一下 13987654321", None, recent)
+
+    for text in (block, intent_prompt):
+        assert "13812345678" not in text
+        assert "138****5678" in text
+    assert "13987654321" not in intent_prompt
+    assert "139****4321" in intent_prompt
+
+
+async def test_degraded_reply_has_only_one_contact_cta(fakes):
+    """B-5：降级回复不再追加第二句「请留下联系方式」。"""
+    service = build_service(fakes)
+    service.llm = RaisingLLM()
+
+    reply = await service.chat("我想学编程", "conv-1")
+
+    assert "网络繁忙" in reply.reply
+    assert "如果想要深入了解课程，请留下联系方式" not in reply.reply
+
+
+class IntentPromptCapturingLLM:
+    """记录「意图识别」收到的提示词，方便断言有没有带上分类名称。"""
+
+    def __init__(self):
+        self.last_prompt: str | None = None
+
+    async def __call__(self, messages, temperature=None, *, source=None):
+        self.last_prompt = messages[-1]["content"]
+        return "fallback"
+
+
+async def test_intent_prompt_uses_category_name(fakes):
+    """B-6：意图上下文里带分类名称（而不只是长数字 id）。"""
+    from contexts.sales_assistant.domain.state import SalesState
+
+    service = build_service(fakes)
+    service.llm = IntentPromptCapturingLLM()
+
+    await service._classify_intent("想学后端", SalesState(level1_id="be"), [])
+
+    assert service.llm.last_prompt is not None
+    assert "后端开发" in service.llm.last_prompt
+
+
+async def test_lead_uses_level1_when_only_level1_selected(fakes):
+    """B-6：只选了一级方向就留资时，category_id 回退记录一级 id。"""
+    await fakes["state"].set("sales:state:conv-1", {"level1_id": "be", "level2_id": None})
+    service = build_service(fakes, classify=lambda m: "lead_capture")
+
+    reply = await service.chat("我手机号 13812345678", "conv-1")
+
+    assert reply.lead_saved is True
+    assert fakes["lead"].saved[0].category_id == "be"
+
+
+# ---------- 第四轮整改：LLM 降级 / 问句护栏 / 简称匹配 / 微信脱敏 ----------
+
+
+def test_prompts_mask_wechat():
+    """微信号也要在发给大模型的上下文里脱敏。"""
+    recent = [{"role": "user", "message": "我微信是 xiaoming6688"}]
+    block = SalesService._context_block(recent)
+    assert "xiaoming6688" not in block
+    assert "xia****6688" in block
+
+
+async def test_llm_unavailable_faq_returns_raw_answer(fakes):
+    """意图识别失败（LLM 挂了）：能命中 FAQ 时返回 FAQ 原文答案，而不是“网络繁忙”。"""
+    fakes["faq"].entries = [_faq("学费多少", "标准学费 12800 元", 0.9)]
+    service = build_service(fakes)
+    service.llm = RaisingLLM()
+
+    reply = await service.chat("学费多少", "conv-1")
+
+    assert "标准学费 12800 元" in reply.reply
+    assert "网络繁忙" not in reply.reply
+
+
+async def test_llm_unavailable_direction_uses_deterministic_rule(fakes):
+    """意图识别失败：能匹配分类时仍返回方向选项，而不是“网络繁忙”。"""
+    service = build_service(fakes)
+    service.llm = RaisingLLM()
+
+    reply = await service.chat("后端开发", "conv-1")
+
+    assert reply.intent == "direction_guide"
+    assert reply.options == [{"id": "be_java", "name": "Java 后端工程师"}]
+
+
+async def test_llm_unavailable_course_returns_names(fakes):
+    """意图识别失败：已经选好二级时返回课程名，而不是“网络繁忙”。"""
+    await fakes["state"].set("sales:state:conv-1", {"level1_id": "be", "level2_id": "be_java"})
+    service = build_service(fakes)
+    service.llm = RaisingLLM()
+
+    reply = await service.chat("有什么课", "conv-1")
+
+    assert "Java 后端工程师" in reply.reply
+    assert "网络繁忙" not in reply.reply
+
+
+async def test_faq_generation_failure_returns_raw_answer(fakes):
+    """意图识别正常，但生成 FAQ 话术失败：退回 FAQ 原文答案。"""
+    fakes["faq"].entries = [_faq("学费多少", "标准学费 12800 元", 0.9)]
+    service = build_service(fakes, classify=lambda m: "enrollment_faq")
+    service.llm = IntentOnlyLLM("enrollment_faq")
+
+    reply = await service.chat("学费多少", "conv-1")
+
+    assert "标准学费 12800 元" in reply.reply
+    assert "网络繁忙" not in reply.reply
+
+
+async def test_course_pitch_generation_failure_returns_names(fakes):
+    """意图识别正常，但生成课程话术失败：退回课程名列表。"""
+    await fakes["state"].set("sales:state:conv-1", {"level1_id": "be", "level2_id": "be_java"})
+    service = build_service(fakes, classify=lambda m: "course_intro")
+    service.llm = IntentOnlyLLM("course_intro")
+
+    reply = await service.chat("有什么课", "conv-1")
+
+    assert "Java 后端工程师" in reply.reply
+    assert "网络繁忙" not in reply.reply
+
+
+async def test_direction_guide_question_not_treated_as_selection(fakes):
+    """B-1 修复：走方向引导分支时，问句也不应该被当成选了某个分类。"""
+    fakes["course"].level1 = [Category(id="fe", name="前端开发")]
+    fakes["course"].level2_map = {"fe": [Category(id="js", name="JavaScript")]}
+    await fakes["state"].set("sales:state:conv-1", {"level1_id": "fe", "level2_id": None})
+    service = build_service(fakes, classify=lambda m: "direction_guide", reply="")
+
+    reply = await service.chat("JavaScript 和 Java 有什么区别？", "conv-1")
+
+    assert reply.state["level2_id"] is None
+    assert "已选" not in reply.reply
+
+
+def test_match_category_accepts_short_names():
+    """分类名比用户输入长时，也能用简称反向匹配；多个候选时不乱猜。"""
+    fe = Category(id="fe", name="前端开发")
+    assert SalesService._match_category("前端", [fe]) == fe
+    assert SalesService._match_category("大模型应用开发", [Category(id="ai", name="大模型应用开发岗")]).id == "ai"
+    assert (
+        SalesService._match_category("Java", [Category(id="a", name="Java基础"), Category(id="b", name="JavaEE")])
+        is None
+    )
+
+
+def test_match_category_reverse_strips_punctuation_and_prefix():
+    """N5-4：反向匹配先去标点、去“我想学”前缀，并支持 js 别名。"""
+    fe = Category(id="fe", name="前端开发")
+    js = Category(id="2114657205011783682", name="JavaScript")
+    assert SalesService._match_category("前端。", [fe]) == fe
+    assert SalesService._match_category("我想学前端", [fe]) == fe
+    assert SalesService._match_category("js", [js]) == js
+
+
+async def test_ensure_state_valid_skips_when_catalog_fallback(fakes):
+    """N5-2：课程接口故障（兜底树）时，不要清掉用户真实的选择。"""
+    from contexts.sales_assistant.domain.state import SalesState
+
+    fakes["course"].used_fallback = True
+    service = build_service(fakes)
+    state = SalesState(level1_id="real-level1", level2_id="real-level2")
+
+    await service._ensure_state_valid(state)
+
+    assert state.level1_id == "real-level1"
+    assert state.level2_id == "real-level2"

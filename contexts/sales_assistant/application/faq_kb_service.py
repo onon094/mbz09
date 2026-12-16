@@ -123,6 +123,11 @@ class FaqKnowledgeService:
                     )
                 )
 
+            # faq.md 里一条有效内容都没有（空文件 / 格式全错）时，直接取消重建：
+            # 否则 current_ids 是空集合，下面会把向量库里的旧条目全部删光。
+            if not chunks:
+                raise FaqRebuildError("faq.md 未解析出有效条目，已取消重建")
+
             built_at = _now_utc_iso()
             processed = 0
             failed = 0

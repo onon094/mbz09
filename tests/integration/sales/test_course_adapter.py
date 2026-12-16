@@ -1,5 +1,6 @@
 """测试：课程目录适配器（mock 读文件 + 真实适配器回落兜底树 + 真实接口的请求方式与字段解析）。"""
 
+from contexts.sales_assistant.infrastructure import course_adapter
 from contexts.sales_assistant.infrastructure.course_adapter import (
     CourseApiAdapter,
     MockCourseCatalogAdapter,
@@ -91,6 +92,24 @@ class FakeHttpClient:
         raise AssertionError("get_courses 不应该调用 get 接口")
 
 
+class PagedHttpClient:
+    """按调用顺序返回不同响应的假客户端，用来测试“分页翻页”。"""
+
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+
+    async def post(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        result = self.responses[len(self.calls) - 1]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    async def get(self, url, **kwargs):
+        raise AssertionError("get_courses 不应该调用 get 接口")
+
+
 async def test_real_adapter_sends_level_ids_and_filters_by_subject_id():
     """FR-002：请求体携带二级 + 一级分类 id（接口清单第 6 行），并按岗位过滤。"""
     other = dict(_SAMPLE_COURSE, title="别的课程", subjectId="other-id")
@@ -128,6 +147,113 @@ async def test_real_adapter_queries_by_level1_only():
         "subjectParentId": "1934275035996008450",
     }
     assert [course.name for course in courses] == ["JavaSE 第一部分"]
+
+
+async def test_course_list_post_opts_in_to_retry():
+    """N-04：课程列表是只查不改的 POST，显式告诉 HTTP 客户端“可以重试一次”。"""
+    client = FakeHttpClient(
+        response={"success": True, "data": {"total": 1, "items": [_SAMPLE_COURSE]}}
+    )
+
+    await CourseApiAdapter(client).get_courses("1934275036285415426", "1934275035996008450")
+
+    _, kwargs = client.calls[0]
+    assert kwargs["retry"] is True
+
+
+# ---------- 分页：单分类超过 50 门时按 hasNext 拉全 ----------
+
+
+async def test_real_adapter_fetches_all_pages_when_has_next():
+    """接口返回 hasNext=true 时继续拉第 2 页，把所有页的课程合并返回。"""
+    page1 = dict(_SAMPLE_COURSE, title="第一页课程")
+    page2 = dict(_SAMPLE_COURSE, title="第二页课程")
+    client = PagedHttpClient(
+        [
+            {
+                "success": True,
+                "data": {"items": [page1], "hasNext": True, "current": 1, "pages": 2, "total": 2},
+            },
+            {
+                "success": True,
+                "data": {"items": [page2], "hasNext": False, "current": 2, "pages": 2, "total": 2},
+            },
+        ]
+    )
+
+    courses = await CourseApiAdapter(client).get_courses("1934275036285415426", "1934275035996008450")
+
+    assert [course.name for course in courses] == ["第一页课程", "第二页课程"]
+    assert len(client.calls) == 2
+    assert client.calls[0][0].endswith("/getFrontCourseList/1/50/undefined")
+    assert client.calls[1][0].endswith("/getFrontCourseList/2/50/undefined")
+
+
+async def test_real_adapter_stops_when_page_is_empty_even_if_has_next():
+    """某页是空的：即使接口说 hasNext=true 也停，防止死循环。"""
+    client = PagedHttpClient(
+        [
+            {
+                "success": True,
+                "data": {"items": [dict(_SAMPLE_COURSE, title="第一页课程")], "hasNext": True},
+            },
+            {"success": True, "data": {"items": [], "hasNext": True}},
+        ]
+    )
+
+    courses = await CourseApiAdapter(client).get_courses("1934275036285415426", "1934275035996008450")
+
+    assert [course.name for course in courses] == ["第一页课程"]
+    assert len(client.calls) == 2
+
+
+async def test_real_adapter_keeps_first_page_when_later_page_fails():
+    """后面某一页失败（重试后仍失败）时，保留前面已经拿到的课程，不再整段丢弃。"""
+    client = PagedHttpClient(
+        [
+            {
+                "success": True,
+                "data": {"items": [dict(_SAMPLE_COURSE, title="第一页课程")], "hasNext": True},
+            },
+            RuntimeError("第 2 页接口超时"),
+        ]
+    )
+
+    courses = await CourseApiAdapter(client).get_courses("1934275036285415426", "1934275035996008450")
+
+    assert [course.name for course in courses] == ["第一页课程"]
+    assert len(client.calls) == 2
+
+
+async def test_real_adapter_single_page_without_has_next():
+    """接口没有 hasNext（老格式/测试数据）时只请求第 1 页，不会死循环。"""
+    client = FakeHttpClient(response={"success": True, "data": {"items": [_SAMPLE_COURSE]}})
+
+    await CourseApiAdapter(client).get_courses("1934275036285415426", "1934275035996008450")
+
+    assert len(client.calls) == 1
+
+
+async def test_real_adapter_stops_at_max_pages(monkeypatch):
+    """接口一直说 hasNext=true 时，最多翻到安全上限就停（防止把请求卡死）。"""
+    monkeypatch.setattr(course_adapter, "_MAX_COURSE_PAGES", 2)
+    client = PagedHttpClient(
+        [
+            {
+                "success": True,
+                "data": {"items": [dict(_SAMPLE_COURSE, title="第1页")], "hasNext": True},
+            },
+            {
+                "success": True,
+                "data": {"items": [dict(_SAMPLE_COURSE, title="第2页")], "hasNext": True},
+            },
+        ]
+    )
+
+    courses = await CourseApiAdapter(client).get_courses("1934275036285415426", "1934275035996008450")
+
+    assert [course.name for course in courses] == ["第1页", "第2页"]
+    assert len(client.calls) == 2
 
 
 async def test_real_adapter_maps_api_fields_to_course():

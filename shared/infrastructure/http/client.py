@@ -1,4 +1,4 @@
-"""Reusable HTTPX pool. Only safe methods retry by default."""
+"""Reusable HTTPX pool. Safe methods retry by default; idempotent non-safe requests can opt in."""
 
 import asyncio
 import contextlib
@@ -23,9 +23,22 @@ class HTTPClient:
             limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
         )
 
-    async def request(self, method: str, url: str, **kwargs):
+    async def request(self, method: str, url: str, *, retry: bool = False, **kwargs):
+        """发一次 HTTP 请求。
+
+        retry 参数（N-04）：只给“幂等、可以安全重发”的非安全方法用（例如只查不改的 POST）。
+        - 默认 False：POST/PUT/PATCH/DELETE 等写操作绝不自动重试，避免重复提交；
+        - 传 True：最多重试 1 次（首次失败后再试一次），且不会超过全局 max_retries；
+        - GET/HEAD/OPTIONS 仍按原来的 max_retries 规则重试，不受这个参数影响。
+        """
         method = method.upper()
-        retries = self.max_retries if method in {"GET", "HEAD", "OPTIONS"} else 0
+        if method in {"GET", "HEAD", "OPTIONS"}:
+            retries = self.max_retries
+        elif retry:
+            # N-04：调用方显式声明这是幂等请求（例如课程列表查询），才允许重试一次。
+            retries = min(1, self.max_retries)
+        else:
+            retries = 0
         for attempt in range(retries + 1):
             try:
                 response = await self.client.request(method, url, **kwargs)

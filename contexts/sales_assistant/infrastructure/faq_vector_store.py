@@ -187,13 +187,23 @@ class MilvusFaqStore:
         """按查询向量做相似度搜索（COSINE 越大越相似）。"""
         if not client.has_collection(self._collection_name):
             return []
+        def _do_search():
+            return client.search(
+                collection_name=self._collection_name,
+                data=[vector],
+                limit=top_k,
+                output_fields=["faq_id", "question", "keywords", "answer"],
+            )
+
         self._ensure_loaded_sync(client)
-        hits_batch = client.search(
-            collection_name=self._collection_name,
-            data=[vector],
-            limit=top_k,
-            output_fields=["faq_id", "question", "keywords", "answer"],
-        )
+        try:
+            hits_batch = _do_search()
+        except Exception:
+            # Milvus 重启后集合会回到 released；第一次 search 报错时把“已加载”标记复位，
+            # 重新 load 一次再搜。仍失败就把异常抛给上层（VectorFaqRetriever 会退回本地检索）。
+            self._collection_loaded = False
+            self._ensure_loaded_sync(client)
+            hits_batch = _do_search()
         raw_hits = hits_batch[0] if hits_batch else []
         results: list[FaqEntry] = []
         for hit in raw_hits:

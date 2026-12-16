@@ -118,8 +118,8 @@ flowchart TD
 ## FAQ 检索（向量 + 降级）
 - **默认向量检索**：`VectorFaqRetriever`（`infrastructure/vector_faq_retriever.py`）把 faq.md 每条「问题」用
   embedding 向量化，query 按**余弦相似度**召回（阈值 `DEFAULT_THRESHOLD = 0.45`）。
-- **索引懒建 + 热加载**：首次检索时异步建索引（单批 ≤10 条，兼容 text-embedding-v4 上限），之后读内存；
-  faq.md 的 mtime 变化时自动重建。
+- **重建与生效（FR-032）**：FAQ 由管理后台维护并发布；发布时写 `faq.md` 并触发 `POST /sales/faqs/rebuild`
+  把最新条目向量化写入 Milvus `sales_faq`（单批 ≤10 条，兼容 text-embedding-v4 上限），重建后即时生效。
 - **失败可用（降级）**：embedding 配置不全、索引构建失败或 query 向量失败时，自动回退 `LocalFaqRetriever`
   字符串检索，FAQ 问答永不中断。
 - **开关**：`interface/dependencies.py` 的 `USE_VECTOR_FAQ`（默认 `True`）控制；关闭则直接用字符串检索。
