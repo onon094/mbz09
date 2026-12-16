@@ -5,6 +5,7 @@ from contexts.sales_assistant.domain.contact import (
     extract_surname,
     is_valid_phone,
     is_valid_wechat,
+    mask_contacts,
 )
 
 
@@ -72,3 +73,43 @@ def test_extract_surname_ignores_name_label():
     """“姓名”这种词不会被误认成姓氏。"""
     assert extract_surname("姓名") is None
     assert extract_surname("请填写姓名和联系方式") is None
+
+
+# ---------- 第四轮整改：微信号必须紧跟提示词才抽，微信号也要脱敏 ----------
+
+
+def test_wechat_only_extracted_when_it_follows_hint():
+    """报告第 1 条的三句反例：英文单词不该被当成微信号。"""
+    assert extract_contact("学 JavaScript 有微信答疑群吗").wechat is None
+    assert extract_contact("学Python有微信群吗").wechat is None
+    assert extract_contact("有wechat群吗，我想学人工智能").wechat is None
+
+
+def test_wechat_extracted_after_explicit_hint():
+    """微信提示词后面紧跟微信号时，能正确抽出。"""
+    assert extract_contact("我微信是 xiaoming6688").wechat == "xiaoming6688"
+    assert extract_contact("微信号 abcdef123").wechat == "abcdef123"
+    assert extract_contact("微信：zhangsan2024").wechat == "zhangsan2024"
+
+
+def test_wechat_extracted_for_common_connector_combos():
+    """N5-1：微信号是/：这类“号+是/冒号”的常见写法也要能识别。"""
+    assert extract_contact("微信号是xiaoming6688").wechat == "xiaoming6688"
+    assert extract_contact("微信号：xiaoming6688").wechat == "xiaoming6688"
+    assert extract_contact("我的微信号:xiaoming6688").wechat == "xiaoming6688"
+
+
+def test_phone_still_has_priority():
+    """一句话里同时有手机号和微信号时，优先取手机号（原来的规则不变）。"""
+    contact = extract_contact("我电话 13812345678，微信 xiaoming6688")
+    assert contact.phone == "13812345678"
+    assert contact.wechat is None
+
+
+def test_mask_contacts_masks_phone_and_wechat():
+    """发给大模型前，手机号和微信号都要脱敏。"""
+    masked = mask_contacts("我手机号 13812345678，微信是 xiaoming6688")
+    assert "13812345678" not in masked
+    assert "138****5678" in masked
+    assert "xiaoming6688" not in masked
+    assert "xia****6688" in masked

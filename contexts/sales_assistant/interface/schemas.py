@@ -1,6 +1,8 @@
 """请求 / 响应的 Pydantic 模型（字段统一 snake_case）。"""
 
-from pydantic import BaseModel, Field
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator
 
 
 class ChatRequest(BaseModel):
@@ -8,6 +10,19 @@ class ChatRequest(BaseModel):
 
     conversation_id: str = Field(..., description="前端打开窗口时生成的 UUID，同一窗口多轮复用")
     message: str = Field(..., min_length=1, description="用户本轮输入")
+
+    @field_validator("conversation_id")
+    @classmethod
+    def _validate_conversation_id(cls, value: str) -> str:
+        """B-3：conversation_id 必须是合法 UUID（与共享会话存储的校验保持一致）。
+
+        在入口就拒绝非法值：否则会先白白调用两次大模型，最后才在写会话记录时报错。
+        """
+        text = (value or "").strip()
+        try:
+            return str(UUID(text))
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise ValueError("conversation_id 必须是合法的 UUID") from exc
 
 
 class ChatResponse(BaseModel):

@@ -183,6 +183,10 @@ class LeadRepositoryPort(Protocol):
 
     async def save(self, lead: Lead) -> str: ...
 
+    async def exists(self, conversation_id: str, contact: str) -> bool: ...
+    # A-2：按「会话编号 + 联系方式」查数据库里是不是已经有这条线索了。
+    # 去重最终以数据库为准（缓存只是加速；缓存过期/重启也不会重复存）。
+
     async def update_vip_status(self, lead_id: str, registered: bool) -> None: ...
     # 上报 VIP 的结果回写到 crm_lead.vip_registered（True/False）
 

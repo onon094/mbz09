@@ -139,6 +139,72 @@ async def test_http_retry_boundary(method, count):
         assert calls == count
 
 
+async def test_http_post_retry_opt_in_attempts_once_more():
+    """N-04：显式 retry=True 的幂等 POST，失败时最多重试一次（总共 2 次）。"""
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = HTTPClient(client=http, max_retries=2)
+        with pytest.raises(ExternalServiceError):
+            await client.post("https://external.test", json={"a": 1}, retry=True)
+        assert calls == 2
+
+
+async def test_http_post_retry_opt_in_can_succeed_on_second_attempt():
+    """N-04：第一次失败、第二次成功时，能拿到结果（课程列表偶发抖动可恢复）。"""
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(503, json={})
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = HTTPClient(client=http, max_retries=2)
+        result = await client.post("https://external.test", json={"a": 1}, retry=True)
+        assert result == {"ok": True}
+        assert calls == 2
+
+
+async def test_http_post_retry_does_not_retry_on_bad_request():
+    """N-04：4xx（如 400 参数错误）不属于“服务不可用”，即使 retry=True 也不重试。"""
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(400, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = HTTPClient(client=http, max_retries=2)
+        with pytest.raises(ExternalServiceError):
+            await client.post("https://external.test", retry=True)
+        assert calls == 1
+
+
+async def test_http_post_retry_respects_global_max_retries_zero():
+    """全局关闭重试（max_retries=0）时，retry=True 也不会重试。"""
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = HTTPClient(client=http, max_retries=0)
+        with pytest.raises(ExternalServiceError):
+            await client.post("https://external.test", retry=True)
+        assert calls == 1
+
+
 async def test_http_json_and_owned_lifecycle():
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"ok": True}))

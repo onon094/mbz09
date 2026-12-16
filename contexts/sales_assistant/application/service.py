@@ -11,7 +11,12 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 
-from contexts.sales_assistant.domain.contact import ContactInfo, extract_contact, extract_surname
+from contexts.sales_assistant.domain.contact import (
+    ContactInfo,
+    extract_contact,
+    extract_surname,
+    mask_contacts,
+)
 from contexts.sales_assistant.domain.exceptions import LlmUnavailable
 from contexts.sales_assistant.domain.intents import Intent, normalize_intent
 from contexts.sales_assistant.domain.ports import (
@@ -35,6 +40,11 @@ logger = logging.getLogger(__name__)
 
 # 每句回复末尾统一追加的引导语（想改这句话，只改这里）
 _FOLLOW_UP_SUFFIX = "如果想要深入了解课程，请留下联系方式"
+
+# 回复里如果已经出现“留(下/个)联系方式”这类话，就不再追加标准引导语，避免两句重复。
+# 线上实测：大模型偶尔会自己写一句“可以留下联系方式，招生老师会尽快联系你～”，
+# 如果这里再追加标准引导语，就会出现两句“留下联系方式”。
+_ALREADY_HAS_CONTACT_CTA = re.compile(r"(?:留[下个]?|记下).{0,2}联系方式")
 
 # 单条消息最长 2000 字，防止有人发超长内容浪费资源
 _MAX_MESSAGE_LENGTH = 2000
@@ -62,6 +72,13 @@ _QUESTION_HINTS = (
     "吗", "呢", "是不是", "有没有", "能不能", "好不好", "难不难", "怎么样", "如何",
     "哪个", "哪些", "什么", "多少", "为什么",
 )
+
+# 分类简称 / 别名（反向匹配用）：用户可能写“js”，但分类名是“JavaScript”。
+# 以后再遇到别的常见缩写，往这里加即可。
+_CATEGORY_ALIASES = {"js": "javascript"}
+
+# 反向匹配前要先剥掉的“自然语言前缀”。按从长到短排列，避免先命中短的把词截坏。
+_CATEGORY_PREFIXES = ("我想学", "我要学", "想学", "想报", "报", "学")
 
 # 交给大模型的课程简介最多带多少个字（简介太长会浪费 token，取前面一段足够了）
 _INTRO_MAX_LENGTH = 120
@@ -228,7 +245,25 @@ class SalesService:
             "判断要点：结合上下文判断这句话在接什么。"
             "上一轮问了「有什么课」，这一轮问「多长时间」应判 study_faq，而不是 course_intro。"
         )
-        user = self._intent_user_prompt(message, state, recent)
+        # B-6：把已选分类的名称（而不只是 id）告诉模型，模型才能理解用户选了什么
+        level1_name = None
+        level2_name = None
+        if state is not None and state.level1_id:
+            try:
+                level1_list = await self.course_catalog.get_level1()
+                level1_name = next(
+                    (item.name for item in level1_list if item.id == state.level1_id), None
+                )
+                if state.level2_id:
+                    level2_list = await self.course_catalog.get_level2(state.level1_id)
+                    level2_name = next(
+                        (item.name for item in level2_list if item.id == state.level2_id), None
+                    )
+            except Exception:  # noqa: BLE001 - 查不到名称就退回用 id，不影响意图识别
+                logger.warning("intent_category_name_resolve_failed")
+        user = self._intent_user_prompt(
+            message, state, recent, level1_name=level1_name, level2_name=level2_name
+        )
         raw = await self._llm(
             [{"role": "system", "content": system}, {"role": "user", "content": user}], 0
         )
@@ -236,21 +271,39 @@ class SalesService:
 
     @staticmethod
     def _intent_user_prompt(
-        message: str, state: SalesState | None, recent: list[dict] | None
+        message: str,
+        state: SalesState | None,
+        recent: list[dict] | None,
+        *,
+        level1_name: str | None = None,
+        level2_name: str | None = None,
     ) -> str:
-        """把「当前状态 + 最近对话 + 本轮输入」拼成意图识别的输入。"""
+        """把「当前状态 + 最近对话 + 本轮输入」拼成意图识别的输入。
+
+        B-2：最近对话 / 本轮输入里的手机号先脱敏，再发给大模型。
+        B-6：已选分类优先写名称（同时保留 id），模型才能看懂用户选了什么。
+        """
         lines: list[str] = []
         if state is not None:
+            level1_text = (
+                f"{level1_name}（{state.level1_id}）"
+                if state.level1_id and level1_name
+                else (state.level1_id or "未选")
+            )
+            level2_text = (
+                f"{level2_name}（{state.level2_id}）"
+                if state.level2_id and level2_name
+                else (state.level2_id or "未选")
+            )
             lines.append(
-                f"当前已选一级方向：{state.level1_id or '未选'}；"
-                f"当前已选二级岗位：{state.level2_id or '未选'}"
+                f"当前已选一级方向：{level1_text}；当前已选二级分类：{level2_text}"
             )
         if recent:
             lines.append("最近对话：")
             for item in recent[-6:]:
                 role = "用户" if item.get("role") == "user" else "助手"
-                lines.append(f"- {role}：{str(item.get('message', ''))[:120]}")
-        lines.append(f"本轮用户输入：{message}")
+                lines.append(f"- {role}：{mask_contacts(str(item.get('message', '')))[:120]}")
+        lines.append(f"本轮用户输入：{mask_contacts(message)}")
         lines.append("只输出意图词：")
         return "\n".join(lines)
 
@@ -346,8 +399,9 @@ class SalesService:
             intent = await self._classify_intent(message, state, recent)
             reply = await self._route(intent, message, state, conversation_id, recent)
         except LlmUnavailable:
-            # LLM 不可用：给降级话术，不让对话中断（R9）
-            reply = self._degraded_reply()
+            # LLM 不可用：先用“不依赖大模型”的确定性规则尽力给一个有用回复
+            # （选方向 / FAQ 原文 / 课程名），实在不行才用降级话术（R9 / 需求 13.2）。
+            reply = await self._deterministic_fallback(message, state, recent)
         except Exception:  # noqa: BLE001 - 其他没预料到的错误也降级，不暴露内部错误（ZG-07）
             logger.warning("chat_route_unexpected_error")
             reply = self._degraded_reply()
@@ -468,6 +522,47 @@ class SalesService:
             intent=(intent or Intent.FALLBACK).value,
         )
 
+    async def _deterministic_fallback(
+        self, message: str, state: SalesState, recent: list[dict] | None
+    ) -> ChatReply:
+        """LLM 不可用时，用“不依赖大模型”的确定性规则尽力给一个有用回复。
+
+        顺序（都不调用大模型）：
+        1) 能匹配分类 -> 走方向状态机（选方向 / 给选项；选完二级的课程推荐内部也会兜底）；
+        2) 能命中 FAQ 且分数够高 -> 直接返回 FAQ 原文答案；
+        3) 已经选好二级 -> 直接列出课程名；
+        4) 都不行 -> 返回降级话术。
+        """
+        # 1) 选分类（会查课程分类树；接口失败也有内置兜底树，所以仍不依赖大模型）
+        try:
+            if await self._is_category_selection(message, state):
+                return await self._handle_direction_guide(message, state, recent)
+        except Exception:  # noqa: BLE001 - 某一步失败就往下试
+            logger.warning("deterministic_fallback_category_failed")
+
+        # 2) FAQ 命中（用普通兜底门槛 0.65，避免把模糊意向乱答）
+        try:
+            entries = await self.faq_retriever.search(message, top_k=3)
+            if entries and entries[0].score >= _FAQ_FALLBACK_SCORE:
+                return ChatReply(reply=entries[0].answer, intent=Intent.FALLBACK.value)
+        except Exception:  # noqa: BLE001
+            logger.warning("deterministic_fallback_faq_failed")
+
+        # 3) 已选好二级 -> 列课程名（课程列表查询同样不依赖大模型）
+        try:
+            if state.level2_id:
+                courses = await self.course_catalog.get_courses(state.level2_id, state.level1_id)
+                if courses:
+                    return ChatReply(
+                        reply="这个方向有这些课程：" + "、".join(course.name for course in courses),
+                        intent="course_intro",
+                        courses=[asdict(course) for course in courses],
+                    )
+        except Exception:  # noqa: BLE001
+            logger.warning("deterministic_fallback_courses_failed")
+
+        return self._degraded_reply()
+
     async def _is_category_selection(self, message: str, state: SalesState) -> bool:
         """护栏：判断这句话是不是在“选方向/选分类”。
 
@@ -477,6 +572,10 @@ class SalesService:
         为什么需要这个护栏：实测“人工智能”会被 FAQ 检索命中（分数很高），
         如果无条件先查 FAQ，用户本来在选方向，却被答成“AI 有哪些岗位”，方向状态就乱了。
         """
+        # B-1：问句不算“选分类”（如「JavaScript 和 Java 有什么区别？」）。
+        # 与“从历史消息恢复状态”的规则保持一致（那边也是用 _looks_like_question 跳过问句）。
+        if self._looks_like_question(message):
+            return False
         # 先看是不是在选一级方向（人工智能 / 前端开发 / 后端开发 / 数据库开发）
         level1 = await self.course_catalog.get_level1()
         if self._match_category(message, level1):
@@ -534,6 +633,29 @@ class SalesService:
 
     # ---------- 各意图分支 ----------
 
+    async def _ensure_state_valid(self, state: SalesState) -> None:
+        """A-3：校验 state 里记的一级 / 二级分类 id 是否还在当前分类树里。
+
+        为什么要校验：接口失败时状态里可能记下兜底树的 id（比如 be），接口恢复后
+        真实分类树里并没有这个 id，继续用会得到“空的二级列表”，用户就选不动了。
+        这里把失效的 id 清掉，让流程回到“重新选方向”。
+        """
+        level1 = await self.course_catalog.get_level1()
+        # N5-2：接口故障时 get_level1 返回的是内置兜底树（id 是 be/fe/db 这类），
+        # 真实长 id 不在里面，会误把用户真实的选择清掉。所以走兜底时直接跳过校验，
+        # 等接口恢复、拿到真实分类树再校验。
+        if getattr(self.course_catalog, "used_fallback", False):
+            return
+        level1_ids = {category.id for category in level1}
+        if state.level1_id and state.level1_id not in level1_ids:
+            state.level1_id = None
+            state.level2_id = None
+            return
+        if state.level1_id and state.level2_id:
+            level2 = await self.course_catalog.get_level2(state.level1_id)
+            if state.level2_id not in {category.id for category in level2}:
+                state.level2_id = None
+
     async def _handle_direction_guide(
         self, message: str, state: SalesState, recent: list[dict] | None = None
     ) -> ChatReply:
@@ -545,6 +667,14 @@ class SalesService:
 
         说明（ZG-05）：选中二级岗位后，按 FR-002 直接查课程并推荐，不再让用户多问一句。
         """
+        # A-3：先把失效的状态清掉（比如接口恢复后残留的兜底树旧 id），否则会给出空选项
+        await self._ensure_state_valid(state)
+
+        # B-1：带疑问语气的句子不算“选分类”，直接转去 FAQ 回答。
+        # 用户点选项发来的是纯分类名（不含疑问词），不受影响。
+        if self._looks_like_question(message):
+            return await self._handle_faq(message, Intent.FALLBACK, recent)
+
         step = next_step(state)
 
         if step == "level1":
@@ -553,7 +683,7 @@ class SalesService:
             if chosen:
                 state.level1_id = chosen.id
                 level2 = await self.course_catalog.get_level2(chosen.id)
-                return self._guide_reply(f"已选「{chosen.name}」，这些岗位你想学哪个？", level2)
+                return self._guide_reply(f"已选「{chosen.name}」，这些分类你想学哪个？", level2)
             # FR-001 补出口：没匹配到分类时，给「找老师」的兜底，而不是干等着用户重输
             return self._guide_reply(
                 "你想往哪个方向学？不确定也没关系，可以直接联系老师帮你规划～", level1
@@ -581,14 +711,14 @@ class SalesService:
             state.level1_id = switched.id
             state.level2_id = None  # 换方向后，二级要重新选
             new_level2 = await self.course_catalog.get_level2(switched.id)
-            return self._guide_reply(f"已选「{switched.name}」，这些岗位你想学哪个？", new_level2)
+            return self._guide_reply(f"已选「{switched.name}」，这些分类你想学哪个？", new_level2)
 
         # 第 3 步：既不是二级岗位，也不是别的一级方向
         if step == "done":
             # 一级、二级都选好了，用户这句话又不是在改选 -> 告诉他可以直接问课程
             return ChatReply(reply="方向已经选好了，你可以问我「有什么课」～", intent="direction_guide")
         return self._guide_reply(
-            "这个方向下有哪些岗位？请选一个；如果拿不准，也可以直接联系老师帮你判断～", level2
+            "这个方向下有哪些分类？请选一个；如果拿不准，也可以直接联系老师帮你判断～", level2
         )
 
     async def _handle_course_intro(
@@ -599,6 +729,7 @@ class SalesService:
         修复（报告 P0-2）：以前只判 `level2_id`，用户已经选了一级方向仍被拉回
         「先选方向」。现在按 `level1 → level2 → 课程` 三级推进，每一步只问缺的那步。
         """
+        await self._ensure_state_valid(state)  # A-3：清掉失效的旧 id，避免给出空选项
         if state.level1_id is None:
             # 一级方向都没选：引导选方向，并给出可点的一级方向选项
             level1 = await self.course_catalog.get_level1()
@@ -608,7 +739,7 @@ class SalesService:
             # 选了一级但没选二级：直接问这个方向下想学哪个岗位，不要重新问一级
             level2 = await self.course_catalog.get_level2(state.level1_id)
             if level2:
-                return self._guide_reply("这个方向下有几个岗位，你想学哪个？", level2)
+                return self._guide_reply("这个方向下有几个分类，你想学哪个？", level2)
             # 该方向没有二级分类：退回按一级方向查询课程
             # FR-002 / 接口清单第 4 行：只携带一级分类 id（subjectId 传空字符串）
             courses = await self.course_catalog.get_courses(None, state.level1_id)
@@ -618,7 +749,11 @@ class SalesService:
                     intent="course_intro",
                     form=self._lead_form(),
                 )
-            reply_text = await self._generate_course_pitch(courses, recent)
+            try:
+                reply_text = await self._generate_course_pitch(courses, recent)
+            except LlmUnavailable:
+                logger.warning("course_pitch_llm_unavailable")
+                reply_text = ""
             return ChatReply(
                 reply=reply_text or "这个方向有这些课程：" + "、".join(c.name for c in courses),
                 intent="course_intro",
@@ -645,13 +780,18 @@ class SalesService:
         if not courses:
             # ACC-014：无匹配课程如实告知 + 引导留资（带表单）
             return ChatReply(
-                reply="这个岗位暂时没有匹配的课程，你可以留个联系方式，让老师帮你安排～",
+                reply="这个分类暂时没有匹配的课程，你可以留个联系方式，让老师帮你安排～",
                 intent="course_intro",
                 form=self._lead_form(),
             )
 
-        reply_text = await self._generate_course_pitch(courses, recent)
-        # 兜底：LLM 没产出话术（只返回空白）时，直接把课程名列出来，不让用户看到空回复
+        try:
+            reply_text = await self._generate_course_pitch(courses, recent)
+        except LlmUnavailable:
+            # 大模型不可用：直接把课程名列出来，不要整段退成“网络繁忙”
+            logger.warning("course_pitch_llm_unavailable")
+            reply_text = ""
+        # 兜底：LLM 没产出话术（空白或不可用）时，直接把课程名列出来
         if not reply_text:
             reply_text = "这个方向有这些课程：" + "、".join(course.name for course in courses)
         return ChatReply(
@@ -673,8 +813,13 @@ class SalesService:
                 intent=intent.value,
             )
 
-        reply_text = await self._generate_faq_answer(message, entries, recent)
-        # 兜底：LLM 没有生成回答（只返回空白）时，直接把最相关的那条 FAQ 答案告诉用户
+        try:
+            reply_text = await self._generate_faq_answer(message, entries, recent)
+        except LlmUnavailable:
+            # 大模型不可用：直接返回最相关 FAQ 的原文答案，不要整段退成“网络繁忙”
+            logger.warning("faq_answer_llm_unavailable")
+            reply_text = ""
+        # 兜底：LLM 没生成回答（空白或不可用）时，用最相关的那条 FAQ 原文答案
         if not reply_text:
             reply_text = entries[0].answer
         return ChatReply(reply=reply_text, intent=intent.value)
@@ -737,7 +882,8 @@ class SalesService:
             contact=contact.phone or contact.wechat or "",
             phone=contact.phone,
             wechat=contact.wechat,
-            category_id=state.level2_id,
+            # B-6：只选了一级方向时，也把一级方向记进 category_id（否则线索上没有任何意向信息）
+            category_id=state.level2_id or state.level1_id,
             name=extract_surname(message),  # 从“姓X”里抽出姓氏
             # FR-005：备注写本轮原话，老师回看线索时知道用户当时说了什么
             remark=(message or "").strip()[:500] or None,
@@ -746,10 +892,18 @@ class SalesService:
         )
         masked = self._mask(lead.contact)
 
-        # 第 1 步：去重。同一个会话里，同一个联系方式只存一次，
-        # 这样用户重复说一遍手机号，数据库里不会出现两条一样的线索。
-        if await self._is_known_contact(conversation_id, lead.contact):
+        # 第 1 步：去重。同一个会话里，同一个联系方式只存一次。
+        # A-2：先查缓存（快路径）；缓存没命中再查数据库（数据库为准，缓存过期/重启也不会重复存）。
+        known = await self._is_known_contact(conversation_id, lead.contact)
+        if not known:
+            try:
+                known = await self.lead_repository.exists(conversation_id, lead.contact)
+            except Exception:  # noqa: BLE001 - 查重失败不阻止落库（save 自己还会处理失败）
+                logger.warning("lead_dedup_db_check_failed")
+                known = False
+        if known:
             logger.info("lead_capture_duplicate_contact_skipped")
+            await self._remember_contact(conversation_id, lead.contact)  # 回填缓存；内部已容错
             return masked, None
 
         # 第 2 步：落库。可能失败（数据库偶发问题），失败时不让对话崩掉，返回 None 让上层提示用户。
@@ -797,20 +951,30 @@ class SalesService:
         return hashlib.sha256(contact.encode("utf-8")).hexdigest()
 
     async def _is_known_contact(self, conversation_id: str, contact: str) -> bool:
-        """判断这个联系方式在这个会话里是不是以前已经存过。"""
-        raw = await self.state_store.get(self._saved_contacts_key(conversation_id))
+        """判断这个联系方式在这个会话里是不是以前已经存过（A-1/A-2）。
+
+        缓存只是加速：读失败时不能拖垮留资，返回 False，后面还会用数据库再查一次。
+        """
+        try:
+            raw = await self.state_store.get(self._saved_contacts_key(conversation_id))
+        except Exception:  # noqa: BLE001 - 缓存坏了交给数据库去重
+            logger.warning("saved_contacts_cache_read_failed")
+            return False
         if not isinstance(raw, list):
             return False  # 这个会话还没有存过任何联系方式
         return self._contact_fingerprint(contact) in raw
 
     async def _remember_contact(self, conversation_id: str, contact: str) -> None:
-        """把“这个联系方式已经存过”记到缓存里。"""
-        raw = await self.state_store.get(self._saved_contacts_key(conversation_id))
-        fingerprints = raw if isinstance(raw, list) else []
-        fingerprints.append(self._contact_fingerprint(contact))
-        # 只保留最近的一部分，防止这个清单越存越长
-        fingerprints = fingerprints[-_MAX_REMEMBERED_CONTACTS:]
-        await self.state_store.set(self._saved_contacts_key(conversation_id), fingerprints)
+        """把“这个联系方式已经存过”记到缓存里（只是加速，失败了不影响线索本身）。"""
+        try:
+            raw = await self.state_store.get(self._saved_contacts_key(conversation_id))
+            fingerprints = raw if isinstance(raw, list) else []
+            fingerprints.append(self._contact_fingerprint(contact))
+            # 只保留最近的一部分，防止这个清单越存越长
+            fingerprints = fingerprints[-_MAX_REMEMBERED_CONTACTS:]
+            await self.state_store.set(self._saved_contacts_key(conversation_id), fingerprints)
+        except Exception:  # noqa: BLE001 - 缓存坏了只记日志
+            logger.warning("saved_contacts_cache_write_failed")
 
     # ---------- 小工具 ----------
 
@@ -862,7 +1026,29 @@ class SalesService:
                 search_from = position + len(name)
 
         if not mentions:
-            return None  # 没有提到任何分类，或者提到的都被否定了
+            # 反向匹配：用户只说简称（如“前端”“Java”“大模型应用开发”），
+            # 而分类名更长（如“前端开发”“Java基础”“大模型应用开发岗”）。
+            # N5-4：先去掉句首/句尾标点、剥掉“我想学/想学/学/报”这类前缀，再把缩写换全名，
+            # 这样“前端。”“我想学前端”“js”也能匹配上。
+            short = re.sub(r"^[\s，。！？、,.!?]+|[\s，。！？、,.!?]+$", "", text)
+            for prefix in _CATEGORY_PREFIXES:
+                # 长度要明显长于前缀才剥（避免把“学生”里的“学”也当成前缀剥掉）
+                if len(short) > len(prefix) + 1 and short.startswith(prefix):
+                    short = short[len(prefix):]
+                    break
+            short = _CATEGORY_ALIASES.get(short, short)
+
+            candidates: list[Category] = []
+            for category in categories:
+                name = re.sub(r"\s+", "", category.name).lower()
+                # 用户输入至少 2 个字，且被分类名包含（分类名包含用户输入）
+                if name and len(short) >= 2 and short in name:
+                    candidates.append(category)
+            # 只有一个候选就直接选中；有多个候选（如“Java”对应 Java基础/JavaEE）时
+            # 返回 None，让上层把完整选项列出来，而不是乱猜。
+            if len(candidates) == 1:
+                return candidates[0]
+            return None
 
         # 同一句话里提到了好几个分类时，以最后提到的那个为准。
         # 例：“后端开发和前端的区别是什么，我想学前端开发” -> 用户真正想选的是“前端开发”。
@@ -881,7 +1067,15 @@ class SalesService:
 
     @staticmethod
     def _guide_reply(text: str, options: list[Category]) -> ChatReply:
-        """方向引导的固定回复 + 可点选项。"""
+        """方向引导的固定回复 + 可点选项。
+
+        选项为空时（例如二级分类接口失败）不要说“请选一个”，改成“暂时查不到”并引导留资。
+        """
+        if not options:
+            return ChatReply(
+                reply="这个方向下的分类暂时查不到，请稍后再试，或留下联系方式让老师帮你安排～",
+                intent="direction_guide",
+            )
         return ChatReply(
             reply=text,
             intent="direction_guide",
@@ -905,9 +1099,17 @@ class SalesService:
 
     @staticmethod
     def _append_suffix(text: str) -> str:
-        """在回复末尾统一加一句引导留资的话；已经加过就不再重复加。"""
+        """在回复末尾统一加一句引导留资的话；已经说过了就不再重复加。
+
+        注意：大模型有时会自己在回答末尾写一句
+        “可以留下联系方式，招生老师会尽快联系你～”，若这里再追加标准引导语，
+        就会出现两句“留下联系方式”（线上实测出现过）。所以先检查回复里是不是
+        已经有“留…联系方式”这类话，有就不再追加。
+        """
         text = text.strip()
         if not text or text.endswith(_FOLLOW_UP_SUFFIX):
+            return text
+        if _ALREADY_HAS_CONTACT_CTA.search(text):
             return text
         return f"{text}\n{_FOLLOW_UP_SUFFIX}"
 
@@ -975,17 +1177,21 @@ class SalesService:
             "结合上面的对话上下文作答：用户是在接着上一轮继续问，不要答成另一个话题。"
             "如果 FAQ 内容没有覆盖到用户的问题，就如实说需要联系老师确认，不要硬编答案。"
         )
-        user = f"{self._context_block(recent)}用户问题：{question}\n\n可参考的 FAQ：\n{faq_text}"
+        # B-2：问题里如果带手机号，也先脱敏再发给大模型
+        user = f"{self._context_block(recent)}用户问题：{mask_contacts(question)}\n\n可参考的 FAQ：\n{faq_text}"
         return await self._generate_reply(system, user)
 
     @staticmethod
     def _context_block(recent: list[dict] | None) -> str:
-        """把最近几轮对话渲染成提示词前缀（没有上下文时返回空串）。"""
+        """把最近几轮对话渲染成提示词前缀（没有上下文时返回空串）。
+
+        B-2：对话记录里可能有用户留过的手机号，发给大模型前先脱敏。
+        """
         if not recent:
             return ""
         lines = ["最近对话："]
         for item in recent[-6:]:
             role = "用户" if item.get("role") == "user" else "助手"
-            lines.append(f"- {role}：{str(item.get('message', ''))[:150]}")
+            lines.append(f"- {role}：{mask_contacts(str(item.get('message', '')))[:150]}")
         lines.append("")
         return "\n".join(lines) + "\n"

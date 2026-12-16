@@ -35,6 +35,9 @@ class FakeLeadRepository:
         self.saved.append(lead)
         return "lead-1"
 
+    async def exists(self, conversation_id, contact):
+        return False
+
 
 class FakeConversationRepository:
     def __init__(self):
@@ -114,5 +117,15 @@ def test_chat_missing_message_returns_422():
         resp = client.post(
             "/api/v1/sales/chat",
             json={"conversation_id": _CONV_ID},
+        )
+    assert resp.status_code == 422
+
+
+def test_chat_invalid_conversation_id_returns_422():
+    """B-3：conversation_id 不是合法 UUID -> 入口直接 422。"""
+    with TestClient(make_app()) as client:
+        resp = client.post(
+            "/api/v1/sales/chat",
+            json={"conversation_id": "not-a-uuid", "message": "我想学编程"},
         )
     assert resp.status_code == 422
