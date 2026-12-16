@@ -23,11 +23,13 @@ from ..infrastructure.faq_publisher import MarkdownFaqPublisher
 from ..infrastructure.faq_repository import SqlFaqRepository
 from ..infrastructure.indexing_adapter import UnavailableIndexingAdapter
 from ..infrastructure.lead_write_local import UnavailableLeadWriteAdapter
+from ..infrastructure.practice_quota_repository import SqlPracticeQuotaResetRepository
 from ..infrastructure.practice_repository import SqlPracticeReadRepository
 from ..infrastructure.question_repository import SqlQuestionReadRepository
 from ..infrastructure.rbac_repository import SqlRbacAdminRepository
 from ..infrastructure.repository import SqlLeadReadRepository, SqlPermissionRepository
 from ..infrastructure.runtime_store import STORE, RuntimeStore
+from ..infrastructure.sales_faq_http import HttpSalesFaqRebuildAdapter
 from ..infrastructure.teaching_kb_http import HttpTeachingKbAdapter
 from ..infrastructure.uow import SqlUnitOfWork
 from ..infrastructure.usage_repository import SqlTokenUsageRepository
@@ -77,6 +79,12 @@ async def get_practice_repository(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> SqlPracticeReadRepository:
     return SqlPracticeReadRepository(session)
+
+
+async def get_practice_quota_repository(
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> SqlPracticeQuotaResetRepository:
+    return SqlPracticeQuotaResetRepository(session)
 
 
 async def get_unit_of_work(
@@ -134,10 +142,6 @@ def get_cache(request: Request):
     return request.app.state.cache
 
 
-def get_faq_publisher(config: ConfigDep) -> MarkdownFaqPublisher:
-    return MarkdownFaqPublisher(config.sales_faq_path)
-
-
 async def get_lead_writer() -> UnavailableLeadWriteAdapter:
     """线索写入适配器。
 
@@ -181,6 +185,27 @@ async def get_bearer_token(request: Request) -> str:
     return token
 
 
+async def get_faq_publisher(
+    config: ConfigDep,
+    http: Annotated[object, Depends(get_http_client)],
+    token: Annotated[str, Depends(get_bearer_token)],
+) -> MarkdownFaqPublisher:
+    """FAQ 发布器：写 faq.md 后调用销售助手重建 sales_faq 向量库。
+
+    重建使用当前管理员请求的 Bearer token；sales 接口只校验登录，
+    管理员的 admin:faq:write 权限由后台本接口的 granted 依赖保证。
+    """
+    return MarkdownFaqPublisher(
+        config.sales_faq_path,
+        vector_rebuild=HttpSalesFaqRebuildAdapter(
+            http,
+            base_url=config.sales_base_url,
+            token=token,
+            timeout_s=config.rebuild_timeout_s,
+        ),
+    )
+
+
 # ---------------------------------------------------------------- 课件与知识库
 async def get_document_storage(config: ConfigDep) -> LocalDocumentStorage:
     return LocalDocumentStorage(config.docs_root)
@@ -207,6 +232,9 @@ ConversationRepoDep = Annotated[
 QuestionRepoDep = Annotated[SqlQuestionReadRepository, Depends(get_question_repository)]
 DocumentRepoDep = Annotated[SqlDocumentReadRepository, Depends(get_document_repository)]
 PracticeRepoDep = Annotated[SqlPracticeReadRepository, Depends(get_practice_repository)]
+PracticeQuotaResetRepoDep = Annotated[
+    SqlPracticeQuotaResetRepository, Depends(get_practice_quota_repository)
+]
 LeadWriterDep = Annotated[UnavailableLeadWriteAdapter, Depends(get_lead_writer)]
 IndexingDep = Annotated[UnavailableIndexingAdapter, Depends(get_indexing)]
 UowDep = Annotated[SqlUnitOfWork, Depends(get_unit_of_work)]

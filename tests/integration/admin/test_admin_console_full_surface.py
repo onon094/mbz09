@@ -1,6 +1,6 @@
 """管理后台全量接口测试（真实 App + 内存 SQLite + 可控外部依赖）。
 
-覆盖 router 中 47 个 /admin 接口、认证 4 个接口（login/me/logout/password）
+覆盖 router 中 48 个 /admin 接口、认证 4 个接口（login/me/logout/password）
 以及后台学情页使用的 3 个 /analytics 接口。外部依赖只用替身：
 
 - teaching 知识库 HTTP（KB status/rebuild）→ FakeTeachingKb
@@ -70,7 +70,7 @@ DOCUMENT_READY = "doc-1"
 DOCUMENT_FAILED = "doc-2"
 AUDIT_ID = "audit-seed-1"
 
-#: 47 个 /api/v1/admin 接口（path 参数用占位值替换后发请求）。
+#: 48 个 /api/v1/admin 接口（path 参数用占位值替换后发请求）。
 ADMIN_ENDPOINTS: list[tuple[str, str]] = [
     ("GET", "/api/v1/admin/leads"),
     ("GET", "/api/v1/admin/leads/{lead_id}"),
@@ -78,6 +78,7 @@ ADMIN_ENDPOINTS: list[tuple[str, str]] = [
     ("GET", "/api/v1/admin/conversations"),
     ("GET", "/api/v1/admin/conversations/{conversation_id}"),
     ("GET", "/api/v1/admin/questions"),
+    ("POST", "/api/v1/admin/students/{student_id}/practice-quota/reset"),
     ("GET", "/api/v1/admin/documents"),
     ("GET", "/api/v1/admin/practice-sessions"),
     ("GET", "/api/v1/admin/practice-sessions/{practice_id}/answers"),
@@ -494,7 +495,7 @@ async def test_admin_endpoint_inventory_matches_openapi(env):
         if path.startswith("/api/v1/admin")
         for method in operations
     }
-    assert len(ADMIN_ENDPOINTS) == 47
+    assert len(ADMIN_ENDPOINTS) == 48
     assert actual == set(ADMIN_ENDPOINTS)
 
 
@@ -506,6 +507,7 @@ async def test_every_admin_endpoint_requires_auth_and_permission(env, student_he
         "practice_id": PRACTICE_SUBMITTED,
         "document_id": DOCUMENT_READY,
         "user_id": STUDENT_ID,
+        "student_id": STUDENT_ID,
         "role_id": "r-student",
         "faq_id": "missing-faq",
         "code": "admin:no:such:permission",

@@ -26,3 +26,23 @@ class ChatResponse(BaseModel):
     message_id: str | None = None
     # FR-005：线索是否已挂接 VIP 报到流程（None = 本轮没有产生线索）
     vip_registered: bool | None = None
+
+
+class FaqRebuildResponse(BaseModel):
+    """POST /sales/faqs/rebuild 的响应体（FR-032 的 sales_faq 重建结果）。"""
+
+    collection: str                    # 集合名，固定 "sales_faq"
+    processed: int                     # 成功写入的条数
+    skipped: int                       # 跳过的条数（问题或答案为空）
+    failed: int                        # 失败条数
+    total_chunks: int                  # 重建后集合里的总条数
+    built_at: str                      # 本次构建时间（UTC ISO）
+
+
+class FaqKbStatusResponse(BaseModel):
+    """GET /sales/faqs/kb-status 的响应体（FR-032 的集合状态）。"""
+
+    collection: str                    # 集合名
+    chunk_count: int                   # 集合里的 chunk 数
+    last_built_at: str | None = None   # 最近一次构建时间（没建过为 None）
+    status: str                        # ready / empty / unavailable

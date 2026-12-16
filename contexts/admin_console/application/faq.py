@@ -12,8 +12,8 @@
 设计说明：
 - faq_id 由后端生成而**不是**前端传入，避免同一问题产生多个 ID；
 - 修改不允许改 question：问题变了就是新词条（faq_id 会变），否则历史引用失真；
-- 「rebuild」不是向量重建：销售助手用的是关键词检索，重建=重新发布 Markdown，
-  耗时毫秒级，因此同步返回，不引入任务队列。
+- 发布 = 写 faq.md + 调销售助手重建 sales_faq 向量库；销售助手检索查 Milvus，
+  只有向量重建成功后才 bump published_rev，失败则整个发布返回 502 并回滚数据库。
 """
 
 from __future__ import annotations
@@ -216,6 +216,10 @@ class RebuildFaq:
         entries = list(await self._repo.list_publishable())
         revision = int(datetime.now(timezone.utc).timestamp())
         target, chars = self._publisher.publish(entries, revision=revision)
+        # faq.md 已原子写入；现在触发销售助手把最新文件重建进 Milvus sales_faq。
+        # 失败会抛 FaqVectorRebuildError（由路由翻译为 502），此时不 bump、不写成功审计，
+        # 待后台重试发布；避免“文件已发布但向量库还是旧数据”被记录成成功。
+        rebuild = await self._publisher.rebuild_vector()
         await self._repo.bump_published([e.faq_id for e in entries], revision)
         await self._audit.append(
             operator_id=operator_id,
@@ -223,7 +227,11 @@ class RebuildFaq:
             target_type="sales_faq",
             target_id="all",
             before=None,
-            after={"published": len(entries), "revision": revision},
+            after={
+                "published": len(entries),
+                "revision": revision,
+                "vector_rebuild": rebuild or {},
+            },
         )
         return FaqRebuildResult(
             published=len(entries),

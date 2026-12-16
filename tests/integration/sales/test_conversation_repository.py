@@ -50,6 +50,29 @@ async def test_list_user_messages_unknown_conversation(sales_session_factory):
     assert await repo.list_user_messages(str(uuid4())) == []
 
 
+async def test_append_message_keeps_source_refs_context(sales_session_factory):
+    """FR-006：意向方向/岗位（可选上下文）随消息存进 source_refs，并能读回来。"""
+    identity = ConversationIdentity(visitor_id=str(uuid4()))
+    store = ConversationStore(sales_session_factory)
+    repo = ConversationRepository(store, identity)
+
+    conversation_id = str(uuid4())
+    context = [{"type": "sales_intent_context", "level1_id": "be", "level2_id": "be_java"}]
+    await repo.append_message(role="user", message="Java 后端工程师", conversation_id=conversation_id)
+    await repo.append_message(
+        role="assistant",
+        message="已选「Java 后端工程师」",
+        conversation_id=conversation_id,
+        source_refs=context,
+    )
+
+    messages = await store.list_messages(
+        identity=identity, source="sales", conversation_id=conversation_id
+    )
+    assert messages[0].source_refs is None               # 用户消息：本轮开始前还没选
+    assert messages[1].source_refs == context            # AI 回答：带上了选完后的上下文
+
+
 async def test_list_user_messages_reads_beyond_50(sales_session_factory):
     """超过 50 条消息时，也能分页全部读回来（Bug 4：以前只读最早 50 条）。"""
     identity = ConversationIdentity(visitor_id=str(uuid4()))

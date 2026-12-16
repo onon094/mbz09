@@ -113,11 +113,11 @@ flowchart TD
 
 ## 数据资源（data/）
 - `faq.md`：FAQ 内容源（来自 faq（student）.md，30+ 条）。
-- `mock_courses.json`：课程分类 / 课程的本地假数据（开发 / 测试用）。
+- `mock_courses.json`：离线演示用的课程数据（已与真实接口同步：4 个一级方向、38 门课）。
 
 ## FAQ 检索（向量 + 降级）
 - **默认向量检索**：`VectorFaqRetriever`（`infrastructure/vector_faq_retriever.py`）把 faq.md 每条「问题」用
-  embedding 向量化，query 按**余弦相似度**召回（阈值 `COSINE_THRESHOLD = 0.5`）。
+  embedding 向量化，query 按**余弦相似度**召回（阈值 `DEFAULT_THRESHOLD = 0.45`）。
 - **索引懒建 + 热加载**：首次检索时异步建索引（单批 ≤10 条，兼容 text-embedding-v4 上限），之后读内存；
   faq.md 的 mtime 变化时自动重建。
 - **失败可用（降级）**：embedding 配置不全、索引构建失败或 query 向量失败时，自动回退 `LocalFaqRetriever`

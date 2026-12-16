@@ -25,6 +25,7 @@ from .faq import (
 )
 from .kb import GetKbStatus, RebuildKnowledgeBase
 from .leads import AddFollowUp, GetLead, ListLeads
+from .practice_quota import ResetPracticeQuota
 from .practice_records import GetPracticeAnswers, ListPracticeSessions
 from .questions import ListQuestions
 from .rbac import (
@@ -63,6 +64,7 @@ __all__ = [
     "ListDocuments",
     "ListPracticeSessions",
     "GetPracticeAnswers",
+    "ResetPracticeQuota",
     "TriggerIndexing",
     "UploadDocument",
     "GetKbStatus",

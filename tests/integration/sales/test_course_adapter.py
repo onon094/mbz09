@@ -9,17 +9,28 @@ from contexts.sales_assistant.infrastructure.course_adapter import (
 
 
 async def test_mock_adapter_loads_levels_and_courses():
-    """mock 适配器能从 data/mock_courses.json 读出分类和课程。"""
+    """mock 适配器能从 data/mock_courses.json 读出分类和课程（数据与真实接口同步）。"""
     adapter = MockCourseCatalogAdapter()
 
     level1 = await adapter.get_level1()
-    assert [item.id for item in level1] == ["ai", "fe", "be", "db"]
+    # 一级方向固定 4 个
+    assert {item.name for item in level1} == {"人工智能", "前端开发", "后端开发", "数据库开发"}
 
-    level2 = await adapter.get_level2("be")
-    assert [item.id for item in level2] == ["be_java"]
+    # 后端开发下有 5 个二级岗位
+    be = next(item for item in level1 if item.name == "后端开发")
+    level2 = await adapter.get_level2(be.id)
+    assert {item.name for item in level2} == {
+        "Java基础",
+        "JavaEE",
+        "框架技术",
+        "操作系统与架构设计",
+        "实战项目",
+    }
 
-    courses = await adapter.get_courses("be_java")
-    assert courses[0].name == "Java 后端工程师"
+    # 能按二级岗位读到课程
+    courses = await adapter.get_courses(level2[0].id)
+    assert courses
+    assert courses[0].name
 
 
 async def test_mock_adapter_unknown_returns_empty():
@@ -27,6 +38,17 @@ async def test_mock_adapter_unknown_returns_empty():
     adapter = MockCourseCatalogAdapter()
     assert await adapter.get_level2("不存在") == []
     assert await adapter.get_courses("不存在") == []
+
+
+async def test_mock_adapter_can_query_by_level1():
+    """只传一级方向 id 时：返回该方向下所有岗位的课程。"""
+    adapter = MockCourseCatalogAdapter()
+    level1 = await adapter.get_level1()
+    ai = next(item for item in level1 if item.name == "人工智能")
+
+    courses = await adapter.get_courses(None, ai.id)
+    assert courses
+    assert all(course.name for course in courses)
 
 
 async def test_real_adapter_falls_back_to_tree():
@@ -43,6 +65,7 @@ async def test_real_adapter_falls_back_to_tree():
 _SAMPLE_COURSE = {
     "title": "JavaSE 第一部分",
     "subjectId": "1934275036285415426",  # 属于哪个二级岗位（用于按岗位过滤）
+    "subjectParentId": "1934275035996008450",  # 属于哪个一级方向（FR-002 要携带一级分类 id）
     "description": "<p>&nbsp;&nbsp;本阶段是Java的入门阶段，<b>重要</b>内容。</p>",
     "cover": "https://example.com/cover.png",
     "duration": 34026.0,  # 单位是秒
@@ -68,21 +91,42 @@ class FakeHttpClient:
         raise AssertionError("get_courses 不应该调用 get 接口")
 
 
-async def test_real_adapter_uses_empty_body_and_filters_by_subject_id():
-    """Bug 1 修复：空 body 查全部课程，再按 subjectId 过滤出当前岗位。"""
+async def test_real_adapter_sends_level_ids_and_filters_by_subject_id():
+    """FR-002：请求体携带二级 + 一级分类 id（接口清单第 6 行），并按岗位过滤。"""
     other = dict(_SAMPLE_COURSE, title="别的课程", subjectId="other-id")
     client = FakeHttpClient(
         response={"success": True, "data": {"total": 2, "items": [_SAMPLE_COURSE, other]}}
     )
 
-    courses = await CourseApiAdapter(client).get_courses("1934275036285415426")
+    courses = await CourseApiAdapter(client).get_courses(
+        "1934275036285415426", "1934275035996008450"
+    )
 
     url, kwargs = client.calls[0]
-    # 地址最后一段必须是 undefined（以前把分类 id 放在这里，接口返回 0 门课）
+    # 地址最后一段固定是 undefined（把分类 id 放路径里接口会返回 0 条）
     assert url.endswith("/eduservice/coursefront/getFrontCourseList/1/50/undefined")
-    # 请求体必须是空对象 {}（以前传 subjectId，接口直接 400）
-    assert kwargs["json"] == {}
+    # 请求体要带上二级 subjectId + 一级 subjectParentId（FR-002 核心要求）
+    assert kwargs["json"] == {
+        "subjectId": "1934275036285415426",
+        "subjectParentId": "1934275035996008450",
+    }
     # 只返回属于当前岗位的课程，别的岗位被过滤掉
+    assert [course.name for course in courses] == ["JavaSE 第一部分"]
+
+
+async def test_real_adapter_queries_by_level1_only():
+    """只传一级分类 id 时：subjectId 传空字符串，查该一级方向下的课程（清单第 4 行）。"""
+    client = FakeHttpClient(
+        response={"success": True, "data": {"total": 1, "items": [_SAMPLE_COURSE]}}
+    )
+
+    courses = await CourseApiAdapter(client).get_courses(None, "1934275035996008450")
+
+    _, kwargs = client.calls[0]
+    assert kwargs["json"] == {
+        "subjectId": "",
+        "subjectParentId": "1934275035996008450",
+    }
     assert [course.name for course in courses] == ["JavaSE 第一部分"]
 
 

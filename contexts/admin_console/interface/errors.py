@@ -20,6 +20,7 @@ from shared.common.exception.errors import (
 
 from ..domain.error import (
     DocumentBusyError,
+    FaqVectorRebuildError,
     IndexingUnavailableError,
     InvalidFilterError,
     InvalidFollowUpError,
@@ -48,7 +49,11 @@ def translate(exc: Exception) -> AppError:
     ):
         return ValidationHttp(str(exc))
     if isinstance(
-        exc, LeadWriteUnavailableError | IndexingUnavailableError | TeachingKbUnavailableError
+        exc,
+        LeadWriteUnavailableError
+        | IndexingUnavailableError
+        | TeachingKbUnavailableError
+        | FaqVectorRebuildError,
     ):
         return UpstreamError(str(exc))
     return AppError(str(exc))

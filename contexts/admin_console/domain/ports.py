@@ -180,6 +180,23 @@ class PracticeReadPort(Protocol):
     ) -> Sequence[AnswerDetail]: ...
 
 
+class PracticeQuotaResetPort(Protocol):
+    """学员每日练习/考试次数重置（只写重置标记，不改历史会话）。"""
+
+    async def reset_student_quota(
+        self,
+        *,
+        student_id: str,
+        session_type: str,
+        quota_date: str,
+        day_start: datetime,
+        day_end: datetime,
+        reset_at: datetime,
+    ) -> int:
+        """记录一次重置，返回重置前计入今日限额的会话数。"""
+        ...
+
+
 class ConversationReadPort(Protocol):
     """会话只读查询（FR-029）。
 
@@ -306,9 +323,22 @@ class FaqRepositoryPort(Protocol):
 
 
 class FaqPublisherPort(Protocol):
-    """把 FAQ 词条发布为销售助手可检索的 Markdown。"""
+    """把 FAQ 词条发布为销售助手可检索的 Markdown，并触发向量库重建。"""
 
     def publish(self, entries: Sequence[FaqItem], *, revision: int) -> tuple[str, int]: ...
+
+    async def rebuild_vector(self) -> dict | None:
+        """Markdown 发布成功后触发销售助手 sales_faq 向量重建。
+
+        返回 sales 的重建结果；测试或未装配重建能力时返回 None。
+        """
+        ...
+
+
+class FaqVectorRebuildPort(Protocol):
+    """销售助手 FAQ 向量库重建能力（由 HTTP 适配器或其他适配器实现）。"""
+
+    async def rebuild(self) -> dict: ...
 
 
 class AuditLogPort(Protocol):

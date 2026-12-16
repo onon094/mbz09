@@ -16,14 +16,29 @@ class ConversationRepository:
         self._store = conversation_store
         self._identity = identity
 
-    async def append_message(self, *, role: str, message: str, conversation_id: str) -> str | None:
-        """追加一条会话消息（user 或 assistant），返回 message_id。"""
+    async def append_message(
+        self,
+        *,
+        role: str,
+        message: str,
+        conversation_id: str,
+        source_refs: list | None = None,
+    ) -> str | None:
+        """追加一条会话消息（user 或 assistant），返回 message_id。
+
+        参数：
+            source_refs 可选的上下文（FR-006 的“意向方向/岗位”）。
+                        我们把它写成 list（如 [{"type": "sales_intent_context", ...}]），
+                        共享会话表用 JSON 字段 source_refs 原样保存；
+                        不传就是 None（没选过方向时）。
+        """
         item = await self._store.append_message(
             identity=self._identity,
             source="sales",
             role=role,
             message=message,
             conversation_id=conversation_id,
+            source_refs=source_refs,
         )
         return getattr(item, "message_id", None)
 

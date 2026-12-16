@@ -10,9 +10,9 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
-from typing import Protocol
 
 from contexts.sales_assistant.domain.contact import ContactInfo, extract_contact, extract_surname
+from contexts.sales_assistant.domain.exceptions import LlmUnavailable
 from contexts.sales_assistant.domain.intents import Intent, normalize_intent
 from contexts.sales_assistant.domain.ports import (
     Category,
@@ -23,6 +23,7 @@ from contexts.sales_assistant.domain.ports import (
     FaqRetrieverPort,
     Lead,
     LeadRepositoryPort,
+    StateStore,
     VipReportPort,
 )
 from contexts.sales_assistant.domain.state import SalesState, next_step
@@ -69,16 +70,22 @@ _INTRO_MAX_LENGTH = 120
 _MAX_REMEMBERED_CONTACTS = 50
 
 
-class LlmUnavailable(Exception):
-    """LLM 调用失败（重试后仍失败）时抛出的内部信号，让 chat 返回降级话术。"""
+# ZG-06：用户只发空格 / 空白时，回这句友好提示（不落会话记录、不调 LLM）。
+_EMPTY_INPUT_REPLY = "你发送的内容是空的，请输入你想咨询的问题，比如「我想学编程」～"
 
 
-class StateStore(Protocol):
-    """会话状态存取接口（阶段④会接到 CachePort）。"""
-
-    async def get(self, key: str) -> dict | None: ...
-
-    async def set(self, key: str, value: dict, ttl: int | None = None) -> None: ...
+# ---------- FAQ 兜底（带护栏）的两个分数门槛 ----------
+# 背景：意图是 LLM 判的，偶尔会把“FAQ 里明明有答案”的问题判成 fallback / direction_guide，
+#       导致 FAQ 根本没被检索，客服只能回“没把握回答 / 先选方向”。
+# 但也不能“所有消息都先查 FAQ”，否则“人工智能”“我想学编程”这类选方向/模糊意向会被 FAQ 抢走。
+# 所以：只有 FAQ 检索分数足够高（说明真的很像 FAQ 里的一条），才用 FAQ 兜底。
+# - fallback / 识别不出意图：门槛低一点（0.65），因为这类本来就“拿不准”，能答就答；
+# - direction_guide（问方向）、course_intro（问课程）：门槛更高（0.70），
+#   宁可继续追问/继续推荐，也不能抢走“主动追问澄清”和“课程推荐”这两条主流程。
+#   （实测：“有什么课程？”0.647、“推荐课程”0.612 都低于 0.70，不会被抢；
+#     而 FAQ 里的“课程涉及哪些内容”0.744、“偏理论还是实战”0.817 都高于 0.70，能答。）
+_FAQ_FALLBACK_SCORE = 0.65
+_FAQ_FALLBACK_SCORE_DIRECTION = 0.70
 
 
 @dataclass
@@ -268,25 +275,70 @@ class SalesService:
                 logger.warning("llm_call_failed attempt=%s", attempt + 1)
         raise LlmUnavailable() from last_error
 
+    @staticmethod
+    def _context_refs(state: SalesState) -> list[dict] | None:
+        """把会话状态里的“意向方向/岗位”转成 source_refs 里要存的上下文。
+
+        FR-006 的输入里有“意向方向/岗位（可选上下文）”。我们希望每轮会话消息
+        都能带上当时的选择，方便后台看会话历史时知道用户当时在考虑什么方向。
+
+        返回示例（还没选过方向时返回 None，表示不写上下文）：
+            [{"type": "sales_intent_context",
+              "level1_id": "be",
+              "level2_id": "be_java"}]
+
+        为什么用 list：共享会话表的 source_refs 字段约定就是 JSON 数组
+        （后台会话详情也是按 list 读取的）；加一个 type 字段，
+        方便和教学模块的“引用证据”（文档/分块引用）区分开。
+        """
+        ctx: dict[str, str] = {}
+        if state.level1_id:
+            ctx["level1_id"] = state.level1_id
+        if state.level2_id:
+            ctx["level2_id"] = state.level2_id
+        if not ctx:
+            return None
+        return [{"type": "sales_intent_context", **ctx}]
+
     # ---------- 主流程 ----------
 
     async def chat(self, message: str, conversation_id: str) -> ChatReply:
         """处理用户的一句话，返回本轮回复。
 
         流程：读状态 -> 识别意图 -> 按意图分流 -> 落会话记录 -> 回写状态。
+
+        异常处理（ZG-06 / ZG-07）：
+        - 只发空格 / 空白 -> 直接友好回复，不落库、不调 LLM（ZG-06）；
+        - LLM 不可用，或路由里出现没预料到的错误 -> 降级话术，不把 500 甩给用户（ZG-07）；
+        - 会话记录、状态读写、顺带留资这些「非核心」步骤失败 -> 记日志继续，不影响返回。
         """
         message = self._sanitize_message(message)  # 先清理输入，再处理
 
-        state = await self._load_state(conversation_id)
+        # ZG-06：空消息（比如只发了一个空格）不再去落库 / 调 LLM，直接友好回复，
+        # 而且不写会话记录（否则会落一条“空消息”）。
+        if not message:
+            return ChatReply(reply=_EMPTY_INPUT_REPLY, intent="fallback")
 
-        # 先取「本轮之前」的最近对话：意图识别与话术生成都要看上下文，
-        # 但必须在落本轮消息之前读，否则本轮消息会出现两次。
+        # 读会话状态；状态缓存万一挂了，也不要中断对话，当成“新会话”继续（ZG-07）。
+        try:
+            state = await self._load_state(conversation_id)
+        except Exception:  # noqa: BLE001 - 状态读不到就空状态继续
+            logger.warning("chat_load_state_failed")
+            state = SalesState()
+
+        # 先取「本轮之前」的最近对话（内部已自带 try/except，失败返回空列表）。
         recent = await self._recent_dialogue(conversation_id)
 
-        # 落用户这句话（会话记录第一条）
-        await self.conversation_repository.append_message(
-            role="user", message=message, conversation_id=conversation_id
-        )
+        # 落用户这句话（会话记录第一条）；写失败只是少一条记录，不影响对话（ZG-07）。
+        try:
+            await self.conversation_repository.append_message(
+                role="user",
+                message=message,
+                conversation_id=conversation_id,
+                source_refs=self._context_refs(state),
+            )
+        except Exception:  # noqa: BLE001 - 会话记录是尽力而为
+            logger.warning("chat_append_user_failed")
 
         intent: Intent | None = None  # 先设成“没识别出意图”，下面识别成功后再更新
 
@@ -296,6 +348,9 @@ class SalesService:
         except LlmUnavailable:
             # LLM 不可用：给降级话术，不让对话中断（R9）
             reply = self._degraded_reply()
+        except Exception:  # noqa: BLE001 - 其他没预料到的错误也降级，不暴露内部错误（ZG-07）
+            logger.warning("chat_route_unexpected_error")
+            reply = self._degraded_reply()
 
         # 兜底：万一回复内容是空的（例如 LLM 只返回了一串空格），换成降级话术。
         # 不兜底的话，空内容写不进会话记录，接口会直接报 422 错误。
@@ -303,9 +358,13 @@ class SalesService:
             reply = self._degraded_reply()
 
         # 用户这句话里如果留了联系方式（手机号 / 微信），不管这句话的主要意图是什么，都帮忙记下来。
-        # 留资意图（lead_capture）已经在上面处理过，这里不用重复处理。
+        # 留资是“顺带”做的，失败不能中断对话（ZG-07）。
         if intent is not Intent.LEAD_CAPTURE:
-            saved = await self._save_contact_from_message(message, state, conversation_id)
+            try:
+                saved = await self._save_contact_from_message(message, state, conversation_id)
+            except Exception:  # noqa: BLE001 - 顺带留资失败不影响主对话
+                logger.warning("chat_save_contact_failed")
+                saved = None
             if saved is not None:
                 masked_contact, vip_registered = saved
                 # 在原本的回复后面补一句“已经记下联系方式”，并告诉前端这条线索已存好
@@ -319,14 +378,26 @@ class SalesService:
         if not reply.lead_saved and reply.form is None:
             reply.reply = self._append_suffix(reply.reply)
 
-        # 再落 AI 回答（会话记录第二条），并把 message_id 回报给前端（FR-006）
-        message_id = await self.conversation_repository.append_message(
-            role="assistant", message=reply.reply, conversation_id=conversation_id
-        )
-        reply.recorded = True
-        reply.message_id = message_id
+        # 再落 AI 回答（会话记录第二条），并把 message_id 回报给前端（FR-006）。
+        # 写失败就 marked 不记录，但已经生成的回复照常返回给用户（ZG-07）。
+        try:
+            message_id = await self.conversation_repository.append_message(
+                role="assistant",
+                message=reply.reply,
+                conversation_id=conversation_id,
+                source_refs=self._context_refs(state),
+            )
+            reply.recorded = True
+            reply.message_id = message_id
+        except Exception:  # noqa: BLE001 - 会话记录是尽力而为
+            logger.warning("chat_append_assistant_failed")
+            reply.recorded = False
 
-        await self._save_state(conversation_id, state)
+        # 回写状态；失败只记日志（状态丢了，下次会从历史消息回忆回来）。
+        try:
+            await self._save_state(conversation_id, state)
+        except Exception:  # noqa: BLE001
+            logger.warning("chat_save_state_failed")
 
         # 把当前状态放进返回结果，方便前端显示
         reply.state = asdict(state)
@@ -345,17 +416,49 @@ class SalesService:
         参数：
             conversation_id 当前会话的 id（留资分支去重时要用；不传也可以正常工作）
             recent 最近几轮对话（含助手回复），生成话术时带上，避免答非所问
+
+        说明（FAQ 兜底，带护栏）：
+        - 意图识别仍然是第一步，这里只是把“LLM 可能判错意图、但 FAQ 里明明有答案”的问题兜住；
+        - 护栏 1：留资最优先；
+        - 护栏 2：只要不是留资 / FAQ 意图，先判断是否“选方向/选分类”，是就优先走方向状态机，
+          不能被 FAQ 抢（N-02：不只看 intent 是不是 direction_guide，避免误判导致选择丢失）；
+        - 护栏 3：只有 fallback / 识别不出意图 / 非选分类的 direction_guide 才尝试 FAQ 兜底，
+          且 FAQ 检索分数要达到门槛才用（避免“我想学编程”这类模糊意向被抢走、不再追问）；
+        - 护栏 4：course_intro（问课程）也纳入兜底，但用 0.70 的更高门槛，
+          “有什么课程”(0.647) / “推荐课程”(0.612) 这类真实问课程消息分数低，仍不会被抢。
         """
-        if intent is Intent.DIRECTION_GUIDE:
-            return await self._handle_direction_guide(message, state)
-        if intent is Intent.COURSE_INTRO:
-            return await self._handle_course_intro(state, message, recent)
-        if intent in (Intent.ENROLLMENT_FAQ, Intent.STUDY_FAQ):
-            return await self._handle_faq(message, intent, recent)
+        # 1) 留资：只要用户留了联系方式，优先处理（现有逻辑不变）
         if intent is Intent.LEAD_CAPTURE:
             return await self._handle_lead_capture(message, state, conversation_id)
+
+        # 2) 本来就是 FAQ 意图（报名/就业、学习咨询）：照旧走 FAQ
+        if intent in (Intent.ENROLLMENT_FAQ, Intent.STUDY_FAQ):
+            return await self._handle_faq(message, intent, recent)
+
+        # 3) 护栏（N-02）：只要不是「留资 / FAQ 意图」，就先判断这句话是不是在“选方向/选分类”。
+        #    是的话走方向状态机（记住选择），绝不让 FAQ 兜底抢走。
+        #    为什么不能只看 intent 是不是 direction_guide：大模型偶尔会把“人工智能”“后端开发”
+        #    这类点击误判成 fallback / course_intro；如果只对 direction_guide 判断，选择就会被
+        #    FAQ 抢答，或者直接掉进兜底分支、导致选择丢失。
+        if (
+            intent not in (Intent.LEAD_CAPTURE, Intent.ENROLLMENT_FAQ, Intent.STUDY_FAQ)
+            and await self._is_category_selection(message, state)
+        ):
+            return await self._handle_direction_guide(message, state, recent)
+
+        # 4) FAQ 兜底：fallback / 识别不出意图 / 非选分类的 direction_guide / course_intro，
+        #    先查一次 FAQ。命中了（且分数够高）就用 FAQ 回答；没命中再走下面的原分支。
+        if intent in (None, Intent.FALLBACK, Intent.DIRECTION_GUIDE, Intent.COURSE_INTRO):
+            faq_reply = await self._try_faq_fallback(message, intent, recent)
+            if faq_reply is not None:
+                return faq_reply
+
+        # 5) 兜底没命中：按原逻辑分流。
+        if intent is Intent.DIRECTION_GUIDE:
+            return await self._handle_direction_guide(message, state, recent)
+        if intent is Intent.COURSE_INTRO:
+            return await self._handle_course_intro(state, message, recent)
         # fallback / 识别不出意图：走兜底，不硬答（并留一个「找老师」的出口）。
-        # 明确「只答课程咨询」：不展开闲聊/无关话题，引导回咨询 + 留资。
         return ChatReply(
             reply=(
                 "我主要帮你解答课程方向、有哪些课、报名和学习周期这些咨询问题。"
@@ -364,6 +467,61 @@ class SalesService:
             ),
             intent=(intent or Intent.FALLBACK).value,
         )
+
+    async def _is_category_selection(self, message: str, state: SalesState) -> bool:
+        """护栏：判断这句话是不是在“选方向/选分类”。
+
+        如果是（比如“人工智能”“后端开发”“Java 后端工程师”），就返回 True，
+        让 _route 走方向状态机，而不是被 FAQ 兜底抢走。
+
+        为什么需要这个护栏：实测“人工智能”会被 FAQ 检索命中（分数很高），
+        如果无条件先查 FAQ，用户本来在选方向，却被答成“AI 有哪些岗位”，方向状态就乱了。
+        """
+        # 先看是不是在选一级方向（人工智能 / 前端开发 / 后端开发 / 数据库开发）
+        level1 = await self.course_catalog.get_level1()
+        if self._match_category(message, level1):
+            return True
+
+        # 如果已经选了一级，再看是不是在选这个一级下的二级岗位
+        if state.level1_id:
+            level2 = await self.course_catalog.get_level2(state.level1_id)
+            if self._match_category(message, level2):
+                return True
+
+        return False
+
+    async def _try_faq_fallback(
+        self, message: str, intent: Intent | None, recent: list[dict] | None
+    ) -> ChatReply | None:
+        """FAQ 兜底：非 FAQ 意图下，先查一次 FAQ，命中且分数够高就用 FAQ 回答。
+
+        返回：
+            命中了 -> ChatReply（用 FAQ 内容回答）；
+            没命中 / 分数不够 -> None（交给 _route 继续走原分支）。
+
+        为什么有“分数门槛”：FAQ 检索不是 100% 精确，比如“我想学编程”也能和
+        “零基础能学吗”沾边。为了不破坏“对模糊意向主动追问澄清”（需求 9.1.1），
+        只有 FAQ 分数足够高（说明真的很像 FAQ 里的某一条）才用它兜底。
+        """
+        entries = await self.faq_retriever.search(message, top_k=3)
+        if not entries:
+            return None
+
+        # direction_guide / course_intro 的门槛更高：问方向、问课程时宁可不兜底，
+        # 也要优先“主动追问 / 课程推荐”，否则“我想学编程 / 有什么课程”会被 FAQ 抢答。
+        threshold = (
+            _FAQ_FALLBACK_SCORE_DIRECTION
+            if intent in (Intent.DIRECTION_GUIDE, Intent.COURSE_INTRO)
+            else _FAQ_FALLBACK_SCORE
+        )
+        if entries[0].score < threshold:
+            return None
+
+        # 用和 _handle_faq 一样的逻辑组织回答；LLM 没产出时，退回到 FAQ 原答案，别让用户看到空回复。
+        reply_text = await self._generate_faq_answer(message, entries, recent)
+        if not reply_text:
+            reply_text = entries[0].answer
+        return ChatReply(reply=reply_text, intent=(intent or Intent.FALLBACK).value)
 
     async def _recent_dialogue(self, conversation_id: str, limit: int = 6) -> list[dict]:
         """最近几轮对话（含助手回复）；读不到就当没有上下文，绝不影响对话。"""
@@ -376,12 +534,16 @@ class SalesService:
 
     # ---------- 各意图分支 ----------
 
-    async def _handle_direction_guide(self, message: str, state: SalesState) -> ChatReply:
+    async def _handle_direction_guide(
+        self, message: str, state: SalesState, recent: list[dict] | None = None
+    ) -> ChatReply:
         """方向引导：判断用户是在“选方向”还是“模糊提问”，推进状态机。
 
         选了一级、二级之后，用户仍然可以改选：
         - 说一个二级岗位的名字 -> 换成这个岗位；
         - 说另一个一级方向的名字 -> 换成这个方向（二级岗位需要重新选）。
+
+        说明（ZG-05）：选中二级岗位后，按 FR-002 直接查课程并推荐，不再让用户多问一句。
         """
         step = next_step(state)
 
@@ -406,10 +568,11 @@ class SalesService:
             state.level2_id = chosen.id
             # 第一次选岗位说“已选”；之前已经选过岗位、现在改选别的，说“已换成”
             action = "已换成" if step == "done" else "已选"
-            return ChatReply(
-                reply=f"{action}「{chosen.name}」，你可以问我「有什么课」，我帮你推荐。",
-                intent="direction_guide",
-            )
+            # FR-002 / ZG-05（方案 B）：选完二级后直接查课程并推荐；
+            # 回复开头保留一句“已选「岗位」”，下面直接跟课程推荐。
+            recommend = await self._recommend_courses(state, recent)
+            recommend.reply = f"{action}「{chosen.name}」～\n{recommend.reply}"
+            return recommend
 
         # 第 2 步：再看是不是想换一个一级方向（比如从“后端”换到“前端”）
         level1 = await self.course_catalog.get_level1()
@@ -446,8 +609,9 @@ class SalesService:
             level2 = await self.course_catalog.get_level2(state.level1_id)
             if level2:
                 return self._guide_reply("这个方向下有几个岗位，你想学哪个？", level2)
-            # 该方向没有二级分类：退回按一级方向能查到的课程
-            courses = await self.course_catalog.get_courses(state.level1_id)
+            # 该方向没有二级分类：退回按一级方向查询课程
+            # FR-002 / 接口清单第 4 行：只携带一级分类 id（subjectId 传空字符串）
+            courses = await self.course_catalog.get_courses(None, state.level1_id)
             if not courses:
                 return ChatReply(
                     reply="这个方向暂时没有匹配的课程，你可以留个联系方式，让老师帮你安排～",
@@ -461,17 +625,33 @@ class SalesService:
                 courses=[asdict(course) for course in courses],
             )
 
-        courses = await self.course_catalog.get_courses(state.level2_id)
+        # FR-002：二级岗位已选好，直接查课程 + 生成推荐话术（统一走 _recommend_courses）
+        return await self._recommend_courses(state, recent)
+
+    async def _recommend_courses(self, state: SalesState, recent: list[dict] | None) -> ChatReply:
+        """选好二级岗位后：查课程 + 生成推荐话术（FR-002 的核心逻辑）。
+
+        这是「选完二级后推荐课程」的统一入口，两个地方都会用到：
+        1. _handle_direction_guide：用户选二级岗位时，选完立刻推荐（ZG-05 方案 B）；
+        2. _handle_course_intro：用户主动问「有什么课」时。
+
+        红线（FR-002 / ACC-014）：
+        - 课程列表实时查询（不缓存）；
+        - 没课程就如实告知 + 引导留资，绝不编造；
+        - 话术只讲课程名 + 核心内容，不报价格 / 课时，不假设学习路径。
+        """
+        # FR-002 / 接口清单第 6 行：同时带二级 id + 一级 id 查课程
+        courses = await self.course_catalog.get_courses(state.level2_id, state.level1_id)
         if not courses:
-            # 红线：无匹配课程要如实告知，并引导留资，绝不编造
+            # ACC-014：无匹配课程如实告知 + 引导留资（带表单）
             return ChatReply(
-                reply="这个方向暂时没有匹配的课程，你可以留个联系方式，让老师帮你安排～",
+                reply="这个岗位暂时没有匹配的课程，你可以留个联系方式，让老师帮你安排～",
                 intent="course_intro",
-                form=self._lead_form(),  # ★ 带上留资表单
+                form=self._lead_form(),
             )
 
         reply_text = await self._generate_course_pitch(courses, recent)
-        # 兜底：LLM 没有生成话术（只返回空白）时，直接把课程名列出来，不让用户看到空回复
+        # 兜底：LLM 没产出话术（只返回空白）时，直接把课程名列出来，不让用户看到空回复
         if not reply_text:
             reply_text = "这个方向有这些课程：" + "、".join(course.name for course in courses)
         return ChatReply(
@@ -561,6 +741,8 @@ class SalesService:
             name=extract_surname(message),  # 从“姓X”里抽出姓氏
             # FR-005：备注写本轮原话，老师回看线索时知道用户当时说了什么
             remark=(message or "").strip()[:500] or None,
+            # ZG-04：把会话编号一起写入线索，后台能从线索反查到是哪次对话留的资
+            conversation_id=conversation_id,
         )
         masked = self._mask(lead.contact)
 

@@ -1678,8 +1678,9 @@ TA_MIN_SEMANTIC_SIM=0.45
 
 - `0003_sales_faq`：`sales_faq` 表
 - `0004_llm_token_usage`：`llm_token_usage` 表
+- `0005_practice_quota_reset`：`practice_quota_reset` 表（后台重置学员每日练习/考试已用次数）
 
-WebHook 的 `ci-deploy.sh` 会先备份再执行 `init_db`，一般不需要手工迁移。部署完成后表数量应从 12 增加到 14（11 张业务表 + 2 张新表 + `alembic_version`）。如果迁移失败，先看 `webhook.log`，按第 10.4 节用部署前备份恢复。
+WebHook 的 `ci-deploy.sh` 会先备份再执行 `init_db`，一般不需要手工迁移。部署完成后表数量应从 12 增加到 15（11 张业务表 + 3 张新表 + `alembic_version`）。如果迁移失败，先看 `webhook.log`，按第 10.4 节用部署前备份恢复。
 
 #### 4. 合并后的发布顺序
 

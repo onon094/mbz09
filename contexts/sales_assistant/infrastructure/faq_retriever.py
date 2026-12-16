@@ -55,6 +55,64 @@ _STOP_WORDS = (
 _RELATIVE_KEEP_RATIO = 0.7
 
 
+def parse_faq_file(path: Path) -> list[tuple[FaqEntry, str]]:
+    """把 faq.md 按 ### 切成一条条 FAQ（纯函数，谁都能调用）。
+
+    faq.md 里每条 FAQ 的写法：
+        ### 问题
+        关键词：同义问法1、同义问法2      <- 这一行可有可无
+        答案第一行
+        答案第二行
+
+    返回：
+        [(FAQ 条目, 关键词文字), ...]，没有关键词行时关键词文字是空字符串
+    """
+    entries: list[tuple[FaqEntry, str]] = []
+    question: str | None = None      # 当前这条 FAQ 的问题
+    keywords = ""                    # 当前这条 FAQ 的关键词
+    answer_lines: list[str] = []     # 当前这条 FAQ 的答案
+
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line.startswith("###"):
+            # 遇到新的一条：先把上一条存起来
+            if question is not None and answer_lines:
+                entries.append(
+                    (FaqEntry(question=question, answer="\n".join(answer_lines).strip()), keywords)
+                )
+            question = line[3:].strip()
+            keywords = ""
+            answer_lines = []
+        elif question is not None and not answer_lines and line.startswith(_KEYWORD_PREFIXES):
+            # 这是紧跟在问题下面的“关键词”行：去掉开头，只留下关键词本身
+            keywords = line[len(_KEYWORD_PREFIXES[0]):].strip()
+        elif question is not None:
+            answer_lines.append(raw)
+
+    # 存最后一条
+    if question is not None and answer_lines:
+        entries.append(
+            (FaqEntry(question=question, answer="\n".join(answer_lines).strip()), keywords)
+        )
+
+    return entries
+
+
+class FaqFileSource:
+    """FaqSourcePort 的「读 faq.md」实现，给「FAQ 重建」用例用。
+
+    ZG-08：把“解析 faq.md”这件事从应用层挪到基础设施，应用层只依赖端口
+    （domain.ports.FaqSourcePort），不再 import 这个文件里的东西。
+    """
+
+    def __init__(self, faq_path: Path | None = None) -> None:
+        self._path = Path(faq_path or _FAQ_PATH)
+
+    def load(self) -> list[tuple[FaqEntry, str]]:
+        """读 faq.md 并解析成 [(FAQ 条目, 关键词), ...]。"""
+        return parse_faq_file(self._path)
+
+
 class LocalFaqRetriever:
     """本地 FAQ 检索器：按用户问题和 FAQ 的用字重合度打分。
 
@@ -82,53 +140,10 @@ class LocalFaqRetriever:
         if not force and self._mtime == mtime:
             return
         self._items = []
-        for entry, keywords in self._load(self._path):
+        for entry, keywords in parse_faq_file(self._path):
             match_text = self._normalize(f"{entry.question} {keywords}")
             self._items.append((entry, match_text))
         self._mtime = mtime
-
-    @staticmethod
-    def _load(path: Path) -> list[tuple[FaqEntry, str]]:
-        """把 faq.md 按 ### 切成一条条 FAQ。
-
-        faq.md 里每条 FAQ 的写法：
-            ### 问题
-            关键词：同义问法1、同义问法2      <- 这一行可有可无
-            答案第一行
-            答案第二行
-
-        返回：
-            [(FAQ 条目, 关键词文字), ...]，没有关键词行时关键词文字是空字符串
-        """
-        entries: list[tuple[FaqEntry, str]] = []
-        question: str | None = None      # 当前这条 FAQ 的问题
-        keywords = ""                    # 当前这条 FAQ 的关键词
-        answer_lines: list[str] = []     # 当前这条 FAQ 的答案
-
-        for raw in path.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if line.startswith("###"):
-                # 遇到新的一条：先把上一条存起来
-                if question is not None and answer_lines:
-                    entries.append(
-                        (FaqEntry(question=question, answer="\n".join(answer_lines).strip()), keywords)
-                    )
-                question = line[3:].strip()
-                keywords = ""
-                answer_lines = []
-            elif question is not None and not answer_lines and line.startswith(_KEYWORD_PREFIXES):
-                # 这是紧跟在问题下面的“关键词”行：去掉开头，只留下关键词本身
-                keywords = line[len(_KEYWORD_PREFIXES[0]):].strip()
-            elif question is not None:
-                answer_lines.append(raw)
-
-        # 存最后一条
-        if question is not None and answer_lines:
-            entries.append(
-                (FaqEntry(question=question, answer="\n".join(answer_lines).strip()), keywords)
-            )
-
-        return entries
 
     @staticmethod
     def _normalize(text: str) -> str:

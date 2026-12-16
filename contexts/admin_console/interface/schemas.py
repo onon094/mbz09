@@ -221,6 +221,24 @@ class AnswerDetailOut(BaseModel):
         return iso_z(value) or ""
 
 
+class PracticeQuotaResetItemOut(BaseModel):
+    """重置结果中单个限额类型的已用次数。"""
+
+    session_type: Literal["practice", "chapter_exam"]
+    used_before: int
+
+
+class PracticeQuotaResetOut(BaseModel):
+    student_id: str
+    quota_date: str
+    reset_at: datetime
+    items: list[PracticeQuotaResetItemOut]
+
+    @field_serializer("reset_at")
+    def _ser_time(self, value: datetime) -> str:
+        return iso_z(value) or ""
+
+
 # ---------------------------------------------------------------- 向量化触发（FR-031）
 class IndexingAcceptedOut(BaseModel):
     scope: Literal["document", "all"]

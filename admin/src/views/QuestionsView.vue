@@ -30,6 +30,9 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const loading = ref(false)
+const resetDialogVisible = ref(false)
+const resetSaving = ref(false)
+const resetStudentId = ref('')
 
 function findOption(options, value) {
   return options.find((item) => item.value === value)
@@ -87,6 +90,43 @@ function handleSizeChange(nextSize) {
   loadList()
 }
 
+function openResetDialog() {
+  const studentIds = [...new Set(rows.value.map((row) => row.student_id).filter(Boolean))]
+  resetStudentId.value = studentIds.length === 1 ? studentIds[0] : ''
+  resetDialogVisible.value = true
+}
+
+async function submitResetQuota() {
+  const studentId = resetStudentId.value.trim()
+  if (!studentId) {
+    ElMessage.warning('请输入学员 ID')
+    return
+  }
+
+  resetSaving.value = true
+  try {
+    const result = await questionApi.resetQuota(studentId)
+    const items = Array.isArray(result.items) ? result.items : []
+    const counts = Object.fromEntries(
+      items.map((item) => [item.session_type, Number(item.used_before) || 0]),
+    )
+    const summary = [
+      `自主练习 ${counts.practice ?? 0} 次`,
+      `章节考试 ${counts.chapter_exam ?? 0} 次`,
+    ].join('、')
+    if (items.some((item) => Number(item.used_before) > 0)) {
+      ElMessage.success(`已重置 ${studentId} 今日已用次数：${summary}；学员现在可以继续出题`)
+    } else {
+      ElMessage.success(`该学员今日暂无已用次数（${summary}），已记录重置`)
+    }
+    resetDialogVisible.value = false
+  } catch (err) {
+    ElMessage.error(errorMessage(err, '重置练习次数失败'))
+  } finally {
+    resetSaving.value = false
+  }
+}
+
 onMounted(loadList)
 </script>
 
@@ -124,6 +164,10 @@ onMounted(loadList)
         </el-select>
         <el-button type="primary" @click="handleSearch">查询</el-button>
         <div class="spacer" />
+        <el-button type="warning" plain @click="openResetDialog">
+          <el-icon><RefreshLeft /></el-icon>
+          重置练习次数
+        </el-button>
         <el-button @click="loadList">
           <el-icon><Refresh /></el-icon>
           刷新
@@ -135,7 +179,9 @@ onMounted(loadList)
       <div class="card-header">
         <div>
           <h3 class="card-title">题目列表</h3>
-          <p class="card-subtitle">只读；展开行可查看完整题干、参考答案与解析</p>
+          <p class="card-subtitle">
+            展开行可查看完整题干、参考答案与解析；右上角可重置学员当天已用次数（不删除历史数据）
+          </p>
         </div>
       </div>
       <el-table
@@ -161,6 +207,12 @@ onMounted(loadList)
         </el-table-column>
         <el-table-column label="来源" width="110">
           <template #default="{ row }">{{ sourceLabel(row.session_type) }}</template>
+        </el-table-column>
+        <el-table-column label="学员" min-width="220">
+          <template #default="{ row }">
+            <span v-if="row.student_id" class="mono">{{ row.student_id }}</span>
+            <span v-else class="muted">—</span>
+          </template>
         </el-table-column>
         <el-table-column label="题目 ID" min-width="220">
           <template #default="{ row }">
@@ -202,10 +254,47 @@ onMounted(loadList)
         />
       </div>
     </div>
+
+    <el-dialog
+      v-model="resetDialogVisible"
+      title="重置练习次数"
+      width="520px"
+      :close-on-click-modal="false"
+    >
+      <el-alert
+        class="reset-alert"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="重置会清零该学员今日自主练习和章节考试的已用次数，学员可继续出题；历史题目、练习记录和作答不会删除。"
+      />
+      <el-form label-width="80px" @submit.prevent>
+        <el-form-item label="学员 ID" required>
+          <el-input
+            v-model="resetStudentId"
+            placeholder="粘贴学员 ID（可在题目列表的「学员」列复制）"
+            maxlength="64"
+            clearable
+            @keyup.enter="submitResetQuota"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="hint">只影响该学员今天，可重复重置。</p>
+      <template #footer>
+        <el-button :disabled="resetSaving" @click="resetDialogVisible = false">取消</el-button>
+        <el-button type="warning" :loading="resetSaving" @click="submitResetQuota">
+          确认重置
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.reset-alert {
+  margin-bottom: 16px;
+}
+
 .expand-panel {
   padding: 4px 12px 8px;
   line-height: 1.7;

@@ -813,9 +813,15 @@ class PracticeService:
             QuotaExceededError: 当日次数已达上限（429）。
         """
         limit = rules.quota_limit(session_type)
-        start, end = rules.quota_window(utc_now())
-        count = await PracticeRepository(session).count_by_day(
-            student_id, session_type, start, end
+        now = utc_now()
+        start, end = rules.quota_window(now)
+        quota_date = rules.shanghai_today(now).isoformat()
+        repository = PracticeRepository(session)
+        reset_at = await repository.quota_reset_at(student_id, session_type, quota_date)
+        # 重置只影响额度口径：重置前已生成的会话仍保留，但不再计入今日已用次数。
+        count_start = max(start, reset_at) if reset_at is not None else start
+        count = await repository.count_by_day(
+            student_id, session_type, count_start, end
         )
         if count >= limit:
             label = "练习" if session_type == "practice" else "考试"

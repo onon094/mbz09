@@ -53,6 +53,13 @@ class AdminConfig:
         default_factory=lambda: _env("ADMIN_TEACHING_BASE_URL", "http://127.0.0.1:8000")
     )
 
+    #: 销售助手服务地址（同进程部署时默认本机；未单独配置时沿用 API 地址）
+    sales_base_url: str = field(
+        default_factory=lambda: _env(
+            "ADMIN_SALES_BASE_URL", _env("ADMIN_TEACHING_BASE_URL", "http://127.0.0.1:8000")
+        )
+    )
+
     #: 调 rebuild 的超时（秒）——重建可能较久
     rebuild_timeout_s: float = field(
         default_factory=lambda: float(_env("ADMIN_REBUILD_TIMEOUT_S", "120"))

@@ -94,4 +94,8 @@ admin/
   重建，前端不再重复调用重建接口。
 - 时间筛选在浏览器里按本地时间选择，再转换成 UTC ISO 字符串传给后端。
 - 系统配置修改后不需要刷新页面；后端接口返回最新配置后覆盖本地草稿。
+- 题目查看页右上角的「重置练习次数」调用
+  `POST /api/v1/admin/students/{student_id}/practice-quota/reset`，权限仍为
+  `admin:question:read`。它会同时把该学员当天的自主练习和章节考试已用次数清零，
+  历史题目、练习记录和作答不会被删除；后端写入 `practice_quota_reset` 标记。
 - 构建产物不包含任何 token、账号密码或真实学生数据。
